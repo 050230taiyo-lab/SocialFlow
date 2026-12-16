@@ -12985,8 +12985,8 @@ label.tm-range.date-range-editor .icon { width: 16px; height: 16px; color: #6474
     </style>
 <style>
 /* Modern public presentation layer — interaction and data bindings remain unchanged. */
-:root{--ui-bg:#f5f7fb;--ui-surface:#fff;--ui-line:#e4e9f2;--ui-ink:#172033;--ui-muted:#667085;--ui-brand:#2563eb;--ui-brand-soft:#eef4ff;--ui-radius:16px}
-body{background:var(--ui-bg)!important;color:var(--ui-ink)!important;font-family:Inter,-apple-system,BlinkMacSystemFont,"Noto Sans JP","Hiragino Sans",sans-serif!important;letter-spacing:.01em}
+:root{--ui-bg:#f5f7fb;--ui-surface:#fff;--ui-line:#e4e9f2;--ui-ink:#172033;--ui-muted:#667085;--ui-brand:#2563eb;--ui-brand-soft:#eef4ff;--ui-font:Inter,-apple-system,BlinkMacSystemFont,"Noto Sans JP","Hiragino Sans",sans-serif;--ui-radius:16px}
+body{background:var(--ui-bg)!important;color:var(--ui-ink)!important;font-family:var(--ui-font)!important;letter-spacing:.01em}
 button,.button,.btn{transition:background .18s ease,border-color .18s ease,transform .18s ease,box-shadow .18s ease!important}
 button:hover,.button:hover,.btn:hover{transform:translateY(-1px);box-shadow:0 5px 14px rgba(37,99,235,.12)}
 .wf-top{background:rgba(255,255,255,.92)!important;border-bottom:1px solid var(--ui-line)!important;backdrop-filter:blur(12px);height:72px!important;padding:0 28px!important}
@@ -13113,6 +13113,17 @@ body .date-range-editor, body label.co-period, body .cmp-period, body .inv-perio
 #app .co-list-name strong { font-size: 13px; }
 #app .co-list-name small, #app .co-list-goal, #app .co-list-period { font-size: 12px; }
 #app .co-list-table :is(th,td) { padding: 10px 8px; }
+#app .onboarding-shell{min-height:100vh;display:grid;place-items:center;padding:32px;background:#f6f8fc;color:#17233f;font-family:Inter,'Noto Sans JP','Hiragino Sans',sans-serif}
+#app .onboarding-card{width:min(680px,100%);background:#fff;border:1px solid #dbe2ef;border-radius:18px;padding:32px;box-shadow:0 18px 50px rgba(35,58,105,.10)}
+#app .onboarding-brand{display:flex;align-items:center;gap:12px;margin-bottom:24px}
+#app .onboarding-brand-mark{width:42px;height:42px;border-radius:12px;background:#2563eb;color:#fff;display:grid;place-items:center;font-weight:800}
+#app .onboarding-card h1{font-size:24px;margin:0 0 8px}.onboarding-card h2{font-size:18px;margin:0 0 18px}
+#app .onboarding-card p{color:#64748b;line-height:1.7;margin:0 0 22px}
+#app .onboarding-form{display:grid;gap:14px}.onboarding-form label{display:grid;gap:6px;font-size:13px;font-weight:700;color:#334155}
+#app .onboarding-form input,#app .onboarding-form textarea{width:100%;box-sizing:border-box;border:1px solid #dbe2ef;border-radius:9px;padding:11px 12px;font:inherit;font-weight:500;background:#fff}
+#app .onboarding-form textarea{min-height:82px;resize:vertical}.onboarding-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:22px}
+#app .onboarding-step{display:flex;gap:8px;margin:0 0 22px}.onboarding-step span{height:7px;flex:1;border-radius:99px;background:#e8edf6}.onboarding-step span.active{background:#2563eb}
+#app .onboarding-note{font-size:12px;color:#64748b;background:#f8fafc;border-radius:9px;padding:10px 12px;margin-top:16px}
 #app .co-right-grid { display: contents; }
 #app .co-col-right > .co-card:first-child,
 #app .co-col-right > .co-kaizen { grid-column: 1 / -1; }
@@ -13800,7 +13811,7 @@ function classifyCta(text) {
 /** 競合投稿の空オブジェクト（競合投稿入力の下書き初期値／新規追加時の雛形）。 */
 function blankCompetitorPost() {
   return {
-    id: "", competitorId: "", channels: [], channel: "", postDate: "", postTime: "", url: "",
+    id: "", competitorId: "", competitorName: "", channels: [], channel: "", postDate: "", postTime: "", url: "",
     theme: "", format: "", campaign: "", owner: "管理者", tags: [], memo: "",
     likes: 0, comments: 0, shares: 0, plays: 0, followers: 0,
     purpose: "", target: "", hook: "", caption: "", ctaText: "", cta: "", successFactor: "", improveIdea: "",
@@ -13817,6 +13828,7 @@ function normalizeCompetitorPost(p) {
   return {
     id: p.id || "",
     competitorId: p.competitorId || "",
+    competitorName: p.competitorName || "",
     channels: Array.isArray(p.channels) ? p.channels : (p.channel ? [p.channel] : []),
     channel: p.channel || (Array.isArray(p.channels) ? p.channels[0] : "") || "",
     postDate: p.postDate || "",
@@ -15277,7 +15289,11 @@ function normalizeState(next) {
     delete merged.persona;
     return merged;
   });
-  const postsWithDemo = appendPipelineDemoPosts(posts, normalizedAccounts);
+  // 初回セットアップ直後のワークスペースには、確認用のサンプル投稿を追加しない。
+  // 既存の公開デモ状態（マーカーなし）は従来どおり表示を維持する。
+  const postsWithDemo = next?.meta?.isEmptyWorkspace
+    ? posts
+    : appendPipelineDemoPosts(posts, normalizedAccounts);
 
   // 旧ステータス（未読/未返信/エスカレーション/返信済み）を参考UIの3状態へ寄せる
   const commentStatusMigration = { 未読: "未対応", 未返信: "未対応", エスカレーション: "未対応", 返信済み: "対応済み" };
@@ -15471,7 +15487,9 @@ function normalizeState(next) {
     }),
     posts: postsWithDemo,
     comments,
-    members: normalizeTeamMembers(next.members, base.members),
+    members: next?.meta?.isEmptyWorkspace && Array.isArray(next.members)
+      ? normalizeTeamMembers(next.members, [])
+      : normalizeTeamMembers(next.members, base.members),
     currentUserId: next.currentUserId || "member-1",
     invites: normalizeInvites(next.invites, base.invites),
     usageSessions: normalizeUsageSessions(next.usageSessions, base.usageSessions, next.loginHistory),
@@ -16431,8 +16449,155 @@ function dataPanel() {
 
 // 直前に描画した画面。同じ画面を描き直すだけならスクロール位置を保ち、タブを移ったときだけ先頭に戻す
 let lastRenderedViewKey = "";
+const onboardingKey = "sns-ops-onboarding-complete-v1";
+const onboardingUserKey = "sns-ops-onboarding-user-v1";
+// 旧版の完了フラグ("1")は認証情報ではないため、再ログイン画面へ戻す。
+let onboardingMode = safeStorage.getItem(onboardingUserKey) ? "ready" : "login";
+let onboardingStep = 0;
+
+function migrateLegacyDemoWorkspace() {
+  // 旧版の初回画面だけを対象にする。利用者が作った投稿やブランド設定を持つ状態は変更しない。
+  const seedAccountIds = new Set(seedAccounts().map((account) => account.id));
+  const defaultPosts = Array.isArray(state?.posts) && state.posts.length > 0 && state.posts.every((post) => post.isDemo || /^post-\d+$/.test(String(post.id || "")) || String(post.id || "").startsWith("demo-post-"));
+  const defaultAccounts = Array.isArray(state?.accounts) && state.accounts.length > 0 && state.accounts.every((account) => seedAccountIds.has(account.id));
+  const defaultWorkspace = defaultPosts && defaultAccounts && state.accounts.length === seedAccountIds.size;
+  // すでに初期化済みのワークスペースでも、旧版で競合データだけが残ることがある。
+  // ユーザー作成行は generated id なので、シードIDだけで構成された場合に限って消去する。
+  if (state?.meta?.isEmptyWorkspace) {
+    const seedCompetitorIds = new Set(seedCompetitors().map((company) => company.id));
+    const seededCompanies = Array.isArray(state.competitors) && state.competitors.length > 0
+      && state.competitors.every((company) => seedCompetitorIds.has(company.id));
+    const seededCompetitorPosts = Array.isArray(state.competitorPosts) && state.competitorPosts.length > 0
+      && state.competitorPosts.every((post) => /^cp-\d+$/.test(String(post.id || "")));
+    const seededInsights = Array.isArray(state.competitorInsights) && state.competitorInsights.length > 0
+      && state.competitorInsights.every((insight) => /^ci-\d+$/.test(String(insight.id || "")));
+    if (seededCompanies || seededCompetitorPosts || seededInsights) {
+      state.competitors = seededCompanies ? [] : (Array.isArray(state.competitors) ? state.competitors : []);
+      state.competitorPosts = seededCompetitorPosts ? [] : (Array.isArray(state.competitorPosts) ? state.competitorPosts : []);
+      state.competitorInsights = seededInsights ? [] : (Array.isArray(state.competitorInsights) ? state.competitorInsights : []);
+      state.competitorDraft = blankCompetitorPost();
+      state.benchmarkNotes = { insight: "", hint: "", rows: {} };
+      persist(true);
+    }
+    return;
+  }
+  if (!defaultWorkspace) return;
+  const backupName = currentUser;
+  state = emptyWorkspaceState();
+  currentUser = "";
+  safeStorage.removeItem(storeKey);
+  safeStorage.removeItem(onboardingUserKey);
+  safeStorage.removeItem(onboardingKey);
+  safeStorage.removeItem(currentUserKey);
+  onboardingMode = "login";
+  onboardingStep = 0;
+  if (backupName && !["Hiro", "Hiro Sano"].includes(backupName)) window.__legacyOnboardingName = backupName;
+}
+
+migrateLegacyDemoWorkspace();
+
+function configuredBrandFont() {
+  const raw = String(state?.brand?.fontFamily || "").trim();
+  return raw ? `"${raw.replace(/["\\]/g, "")}", Inter, -apple-system, BlinkMacSystemFont, "Noto Sans JP", "Hiragino Sans", sans-serif` : "Inter, -apple-system, BlinkMacSystemFont, \"Noto Sans JP\", \"Hiragino Sans\", sans-serif";
+}
+
+function configuredBrandColor() {
+  const raw = String(state?.brand?.primaryColor || "").trim();
+  return /^#[0-9a-f]{3,8}$/i.test(raw) ? raw : "#2563eb";
+}
+
+function configuredBrandColorGroups() {
+  const groups = brandColorGroups.map((group) => ({ ...group, colors: group.colors.map((color) => ({ ...color })) }));
+  const custom = String(state?.brand?.primaryColor || "").trim();
+  if (/^#[0-9a-f]{3,8}$/i.test(custom)) {
+    groups[0].colors[0] = { hex: custom, name: "設定したプライマリカラー", use: "ロゴ・見出し・CTA・重要UI" };
+  }
+  return groups;
+}
+
+function applyBrandTheme() {
+  const root = document.documentElement;
+  const color = configuredBrandColor();
+  root.style.setProperty("--ui-brand", color);
+  root.style.setProperty("--ui-font", configuredBrandFont());
+  root.style.setProperty("--ui-brand-soft", `${color}18`);
+}
+
+function emptyWorkspaceState() {
+  const blank = defaultState();
+  blank.meta.team = "新しいワークスペース";
+  blank.meta.title = "SNS Ops Command Center";
+  blank.meta.isEmptyWorkspace = true;
+  blank.brief = { ...blank.brief, objective: "", audience: "", offer: "", northStar: "", weeklyRhythm: "", primaryPersonaIds: [] };
+  blank.accounts = [];
+  blank.posts = [];
+  blank.campaigns = [];
+  blank.competitors = [];
+  blank.competitorPosts = [];
+  blank.competitorInsights = [];
+  blank.competitorDraft = blankCompetitorPost();
+  blank.socialCampaigns = [];
+  blank.reports = [];
+  blank.alerts = [];
+  blank.reviewItems = [];
+  blank.effectMeasures = [];
+  blank.mentions = [];
+  blank.benchmarkNotes = { insight: "", hint: "", rows: {} };
+  blank.templates = [];
+  blank.sharedLinks = [];
+  blank.hashtagSets = [];
+  blank.platformRules = [];
+  blank.ideaBacklog = [];
+  blank.channels = [];
+  blank.followers = [];
+  blank.themes = [];
+  blank.formats = [];
+  blank.metrics = [];
+  blank.alarms = [];
+  blank.notifications = [];
+  blank.comments = [];
+  blank.members = [];
+  blank.teamMembers = [];
+  blank.invites = [];
+  blank.activityLog = [];
+  blank.brand.voice = "";
+  blank.brand.visualRules = "";
+  blank.brand.primaryColor = "";
+  blank.brand.fontFamily = "";
+  blank.brand.ngWords = [];
+  blank.brand.assets = [];
+  blank.brand.photos = [];
+  blank.brand.dontExamples = [];
+  blank.brand.doExamples = [];
+  blank.brand.personality = [];
+  blank.brand.imagery = [];
+  return normalizeState(blank);
+}
+
+function renderOnboarding() {
+  const app = document.querySelector("#app");
+  if (!app) return;
+  if (onboardingMode === "login") {
+    app.innerHTML = `<div class="onboarding-shell"><section class="onboarding-card"><div class="onboarding-brand"><div class="onboarding-brand-mark">S</div><div><strong>SocialFlow</strong><div style="font-size:12px;color:#64748b">SNS Ops Command Center</div></div></div><h1>ワークスペースにログイン</h1><p>最初のユーザーとしてログインし、チームとブランド設定を登録してからアプリを始めます。</p><div class="onboarding-form"><label>メールアドレス<input type="email" placeholder="you@example.com" data-onboard-email></label><label>パスワード<input type="password" placeholder="パスワード" data-onboard-password></label></div><div class="onboarding-actions"><button class="btn" data-onboard-reset>保存データを初期化</button><button class="btn primary" data-onboard-login>ログインして開始</button></div><div class="onboarding-note">ログインして開始すると、投稿・キャンペーン・分析・アラームが空の状態から始まります。入力内容はこのブラウザにだけ保存されます。</div></section></div>`;
+    document.querySelector("[data-onboard-reset]")?.addEventListener("click", () => { safeStorage.removeItem(storeKey); safeStorage.removeItem(onboardingKey); safeStorage.removeItem(onboardingUserKey); state = emptyWorkspaceState(); onboardingMode = "setup"; onboardingStep = 0; render(); });
+    document.querySelector("[data-onboard-login]")?.addEventListener("click", () => { const email=document.querySelector("[data-onboard-email]")?.value.trim(); if(!email){ alert("メールアドレスを入力してください"); return; } onboardingMode = "setup"; onboardingStep = 0; state = emptyWorkspaceState(); window.__onboardingEmail=email; render(); });
+    return;
+  }
+  const steps = ["ワークスペース", "チームメンバー", "ブランド設定"];
+  const body = onboardingStep === 0 ? `<h2>ワークスペースを設定</h2><div class="onboarding-form"><label>ワークスペース名<input value="${escapeHtml(state.meta.team)}" data-onboard-team></label><label>運用目的<textarea data-onboard-objective placeholder="例：複数のSNS投稿をチームで企画・制作・公開する">${escapeHtml(state.brief.objective || "")}</textarea></label></div>` : onboardingStep === 1 ? `<h2>最初のチームメンバー</h2><div class="onboarding-form"><label>名前<input placeholder="山田 太郎" data-onboard-member-name></label><label>メールアドレス<input type="email" placeholder="member@example.com" data-onboard-member-email></label><label>役割<input placeholder="管理者" value="管理者" data-onboard-member-role></label></div>` : `<h2>ブランド設定</h2><div class="onboarding-form"><label>ブランド名<input placeholder="会社名・サービス名" data-onboard-brand-name></label><label>ブランドのトーン<textarea placeholder="例：温かい、前向き、誠実">${escapeHtml(state.brand.voice || "")}</textarea></label><label>ブランドカラー<input type="text" placeholder="#2563EB" data-onboard-brand-color></label><label>フォント<input type="text" placeholder="Noto Sans JP / Inter" data-onboard-font></label></div>`;
+  app.innerHTML = `<div class="onboarding-shell"><section class="onboarding-card"><div class="onboarding-brand"><div class="onboarding-brand-mark">S</div><div><strong>SocialFlow</strong><div style="font-size:12px;color:#64748b">初回セットアップ</div></div></div><div class="onboarding-step">${steps.map((_,i)=>`<span class="${i<=onboardingStep?"active":""}"></span>`).join("")}</div>${body}<div class="onboarding-actions">${onboardingStep>0?'<button class="btn" data-onboard-back>戻る</button>':''}<button class="btn primary" data-onboard-next>${onboardingStep===2?"設定を完了":"次へ"}</button></div></section></div>`;
+  document.querySelector("[data-onboard-back]")?.addEventListener("click", () => { onboardingStep -= 1; render(); });
+  document.querySelector("[data-onboard-next]")?.addEventListener("click", () => {
+    if (onboardingStep === 0) { state.meta.team = document.querySelector("[data-onboard-team]")?.value || "新しいワークスペース"; state.brief.objective = document.querySelector("[data-onboard-objective]")?.value || ""; }
+    if (onboardingStep === 1) { const name=document.querySelector("[data-onboard-member-name]")?.value.trim(); if(name){ const m={id:generateId("mem"),name,email:document.querySelector("[data-onboard-member-email]")?.value||"",role:document.querySelector("[data-onboard-member-role]")?.value||"管理者",systemRole:"管理者",permission:"管理者",status:"稼働中",accountStatus:"有効",active:true}; state.members=[m]; state.teamMembers=[m]; state.currentUserId=m.id; currentUser=name; safeStorage.setItem(currentUserKey, name); } }
+    if (onboardingStep === 2) { const color=document.querySelector("[data-onboard-brand-color]")?.value.trim(); const font=document.querySelector("[data-onboard-font]")?.value.trim(); state.meta.title=document.querySelector("[data-onboard-brand-name]")?.value.trim() || state.meta.title; state.brand.voice=document.querySelector(".onboarding-form textarea")?.value || ""; state.brand.visualRules=font ? `フォント：${font}` : ""; state.brand.fontFamily=font; if(color) state.brand.primaryColor=color; onboardingMode="ready"; safeStorage.setItem(onboardingKey,"1"); safeStorage.setItem(onboardingUserKey, window.__onboardingEmail || "local-user"); persist(true); render(); return; }
+    onboardingStep += 1; render();
+  });
+}
 
 function render() {
+  if (onboardingMode !== "ready") { renderOnboarding(); return; }
+  applyBrandTheme();
   useTouchSession(); // 利用履歴の最終操作日時を更新（1分に1回まで間引かれる）
   syncAccountLinks(); // SNSアカウントマスタ（accountId）から channel を同期
   // 閲覧権限が無いタブを開いたままにしない（ロール変更直後など）
@@ -16478,7 +16643,7 @@ function render() {
           </nav>
           <div class="side-bottom">
             <button class="side-user" data-action="toggle-sync" title="設定を開く">
-              ${(() => { const me = teamCurrentMember(); const nm = currentUser || (me && me.name) || "Hiro Sano"; const em = (me && me.email) || "admin@socialflow.jp"; return `
+              ${(() => { const me = teamCurrentMember(); const nm = currentUser || (me && me.name) || "名前未設定"; const em = (me && me.email) || ""; return `
               <span class="avatar-dot">${escapeHtml((nm || "H").slice(0, 1).toUpperCase())}</span>
               <span><strong>${escapeHtml(nm)}</strong><small>${escapeHtml(em)}</small></span>`; })()}
               <span class="side-user-gear">${icon("settings")}</span>
@@ -16672,7 +16837,7 @@ function commandView() {
       <div class="summary-hero-card">
         <div>
           <span class="eyebrow">${escapeHtml(state.meta.period)}</span>
-          <h2>いつもお疲れ様です、${escapeHtml(currentUser || "Hiro")}さん！</h2>
+          <h2>いつもお疲れ様です、${escapeHtml(currentUser || "名前未設定")}さん！</h2>
           <p>SNS運用の全体状況を確認し、今日のアクションを決めましょう。</p>
         </div>
         <div class="summary-hero-actions">
@@ -18581,10 +18746,12 @@ function designBrandSubView() {
     return `
       <div class="panel pad summary-card">
         <div class="section-head">
-          <div><h3>ブランドガイドを編集</h3><p class="panel-note">カラー・タイポグラフィ・ロゴ規定はガイドラインの確定事項のため編集対象外です。</p></div>
+          <div><h3>ブランドガイドを編集</h3><p class="panel-note">初回設定したブランドカラーとフォントは、ここからいつでも更新できます。</p></div>
           <button class="btn primary" data-action="toggle-brand-edit">編集を完了</button>
         </div>
         <div class="brief-grid">
+          <label>プライマリカラー ${input("brand.primaryColor", brand.primaryColor || "", "color")}<span class="panel-note">例：#2563EB</span></label>
+          <label>フォント ${input("brand.fontFamily", brand.fontFamily || "")}<span class="panel-note">例：Noto Sans JP / Inter</span></label>
           <label>トーン&ボイス（運用メモ） ${textarea("brand.voice", brand.voice, 3)}<span class="panel-note">「ブランドトーン＆ボイス」の運用メモに表示されます</span></label>
           <label>ビジュアルルール（運用メモ） ${textarea("brand.visualRules", brand.visualRules, 3)}<span class="panel-note">「写真・ビジュアルの方向性」の運用メモに表示されます</span></label>
           <label>NG表現（投稿チェック用） ${listTextarea("brand.ngWords", brand.ngWords, 3)}<span class="panel-note">1行に1項目</span></label>
@@ -18641,7 +18808,7 @@ function designBrandSubView() {
       <div class="brand-row brand-row-1">
       <section class="panel pad summary-card brand-sec brand-sec-colors">
         <div class="section-head"><h3>ブランドカラー</h3><span class="pill">全11色</span></div>
-        ${brandColorGroups.map((group) => `
+        ${configuredBrandColorGroups().map((group) => `
           <div class="brand-color-group">
             <h4>${escapeHtml(group.label)}${group.note ? `<small>${escapeHtml(group.note)}</small>` : ""}</h4>
             <div class="brand-swatches">
@@ -18664,13 +18831,13 @@ function designBrandSubView() {
           <div class="brand-font-sample">
             <span class="brand-font-aa" style="font-weight:700">Aa</span>
             <strong>見出し</strong>
-            <small>Graphik Bold / ヒラギノ角ゴ ProN W6<br>代替: Inter / Noto Sans JP Bold</small>
+            <small>${escapeHtml(state.brand.fontFamily || "Graphik Bold / ヒラギノ角ゴ ProN W6")}<br>見出し用</small>
             <p>あいうえお アイウエオ<br>ABCDEFGHIJKLMN<br>1234567890</p>
           </div>
           <div class="brand-font-sample">
             <span class="brand-font-aa">Aa</span>
             <strong>本文</strong>
-            <small>Graphik Regular / ヒラギノ角ゴ ProN W3<br>代替: Inter / Noto Sans JP Regular</small>
+            <small>${escapeHtml(state.brand.fontFamily || "Graphik Regular / ヒラギノ角ゴ ProN W3")}<br>本文用</small>
             <p>あいうえお アイウエオ<br>ABCDEFGHIJKLMN<br>1234567890</p>
           </div>
         </div>
@@ -21558,7 +21725,8 @@ function seedTeamMembers() {
 /** メンバー配列を正規化。旧スキーマ（4名・permission無し）の既定ロスターは新8名へ移行し、
  *  ユーザーが編集済みの場合は保持したままリッチフィールドを補完する（既存データを壊さない）。 */
 function normalizeTeamMembers(nextMembers, baseMembers) {
-  if (!Array.isArray(nextMembers) || !nextMembers.length) return baseMembers.map((m) => ({ ...m }));
+  if (!Array.isArray(nextMembers)) return baseMembers.map((m) => ({ ...m }));
+  if (!nextMembers.length) return baseMembers.map((m) => ({ ...m }));
   const legacyRoles = ["SNS担当", "コミュニティ担当", "編集担当", "分析担当"];
   const isLegacyDefault =
     nextMembers.length <= 4 &&
@@ -22066,7 +22234,7 @@ function competitorInputSubView() {
     { key: "youtube", label: "YouTube" }, { key: "facebook", label: "Facebook" }, { key: "linkedin", label: "LinkedIn" },
     { key: "threads", label: "Threads" }, { key: "note", label: "note" }, { key: "other", label: "その他" },
   ];
-  const selectedCompany = state.competitors.find((c) => c.id === d.competitorId);
+  const selectedCompany = state.competitors.find((c) => c.id === d.competitorId) || (d.competitorName ? { name: d.competitorName } : null);
   const companyOpts = [{ value: "", label: "競合企業を選択" }, ...state.competitors.map((c) => ({ value: c.id, label: c.name }))];
   const themeChip = (v, opts, path, ph) => select(path, v, [{ value: "", label: ph }, ...opts.map((o) => ({ value: o, label: o }))]);
 
@@ -22083,6 +22251,7 @@ function competitorInputSubView() {
             <div class="cpi-field">
               <div class="cpi-label-row"><label>競合企業 <em>*</em></label><button type="button" class="cpi-link" data-action="cpi-new-company">新しい企業追加</button></div>
               <div class="cpi-company">${companyLogo(selectedCompany || { name: "" })}${select("competitorDraft.competitorId", d.competitorId, companyOpts)}</div>
+              <input type="text" data-path="competitorDraft.competitorName" value="${escapeHtml(d.competitorName || "")}" placeholder="一覧にない企業名を入力（例：自社で調査した企業）">
             </div>
             <div class="cpi-field">
               <label>SNSチャンネル <em>*</em> <span class="cpi-hint">（複数選択可）</span></label>
@@ -22202,7 +22371,17 @@ function competitorInputSubView() {
 function commitCompetitorDraft(analyzed) {
   collectFormValues();
   const d = state.competitorDraft || blankCompetitorPost();
-  if (!d.competitorId) { showSaved("競合企業を選択してください"); return; }
+  if (!d.competitorId && String(d.competitorName || "").trim()) {
+    const name = String(d.competitorName).trim();
+    const existing = state.competitors.find((c) => String(c.name || "").trim().toLowerCase() === name.toLowerCase());
+    if (existing) d.competitorId = existing.id;
+    else {
+      const id = generateId("cmp");
+      state.competitors.push({ id, name, logo: "", industry: "", url: "", instagram: "", x: "", tiktok: "", linkedin: "", youtube: "", sns: { instagram: true, x: true, tiktok: false, linkedin: false, youtube: false }, priority: "P2", owner: "", memo: "", monitoring: true, benchmark: false, createdAt: new Date().toISOString(), channel: "", followers: 0, growth: "", avgEngagement: "", topFormat: "", strength: "", action: "" });
+      d.competitorId = id;
+    }
+  }
+  if (!d.competitorId) { showSaved("競合企業を選択するか、企業名を入力してください"); return; }
   const keyLabel = { instagram: "Instagram", x: "X", tiktok: "TikTok", youtube: "YouTube Shorts", facebook: "Facebook", linkedin: "LinkedIn", threads: "Threads", note: "Note", other: "その他" };
   const post = normalizeCompetitorPost(d);
   post.id = generateId("cp");
@@ -23620,7 +23799,9 @@ function normalizeInvites(nextInvites, baseInvites) {
   // 旧既定シード（inv-1〜inv-5・氏名なし）のまま未編集なら、新しいデモデータへ移行する
   const isLegacyDefault = Array.isArray(nextInvites) && nextInvites.length > 0
     && nextInvites.every((v) => /^inv-\d+$/.test(String(v.id || "")) && !v.name);
-  const list = (Array.isArray(nextInvites) && nextInvites.length && !isLegacyDefault) ? nextInvites : seed;
+  const list = Array.isArray(nextInvites)
+    ? (nextInvites.length && !isLegacyDefault ? nextInvites : (nextInvites.length ? seed : []))
+    : seed;
   return list.map((v) => {
     const id = v.id || generateId("inv");
     return {
@@ -24152,7 +24333,9 @@ function normalizeAccounts(nextAccounts, baseAccounts) {
   const seed = baseAccounts || seedAccounts();
   // 旧既定シード（idなし・表示名なし）のまま未編集なら新しいマスタへ移行する
   const isLegacy = Array.isArray(nextAccounts) && nextAccounts.length > 0 && nextAccounts.every((a) => !a.id && !a.displayName);
-  const list = (Array.isArray(nextAccounts) && nextAccounts.length && !isLegacy) ? nextAccounts : seed;
+  const list = Array.isArray(nextAccounts)
+    ? (nextAccounts.length && !isLegacy ? nextAccounts : (nextAccounts.length ? seed : []))
+    : seed;
   return list.map((a, i) => {
     const channel = a.channel || "Instagram";
     return {
@@ -25548,7 +25731,7 @@ function seedRoleChangeLog() {
 }
 function normalizeRoles(nextRoles, baseRoles) {
   const seed = baseRoles || seedRoles();
-  const list = Array.isArray(nextRoles) && nextRoles.length ? nextRoles : seed;
+  const list = Array.isArray(nextRoles) ? (nextRoles.length ? nextRoles : []) : seed;
   return list.map((r) => {
     const perms = {};
     RP_TABS.forEach((t) => { perms[t] = (r.perms && Array.isArray(r.perms[t])) ? r.perms[t] : rpEmptyRow(); });
