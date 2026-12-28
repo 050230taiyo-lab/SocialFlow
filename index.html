@@ -26920,7 +26920,22 @@ function analyticsView() {
 [data-section="analytics"] summary{cursor:pointer;color:#245ada;font-size:14px;font-weight:700;padding:10px}
 .an-output{position:relative}.an-output>div{position:absolute;right:0;background:white;padding:12px;box-shadow:0 6px 25px #15264420;z-index:10;display:grid;gap:8px;min-width:195px}
 .an-switch{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
-.an-target{width:100%;font-size:13px;text-align:right}.an-target :is(td,th){padding:6px;text-align:right}.an-target :first-child{text-align:left}.an-target input{max-width:130px;min-width:85px}
+.an-target-heading { margin-bottom: 16px; }
+.an-target-heading .panel-note { margin: 6px 0 0; }
+.an-target-date { display: grid; gap: 5px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.an-target-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+.an-target { width: 100%; min-width: 620px; border-collapse: collapse; font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; }
+.an-target :is(td,th) { padding: 8px 14px; text-align: right; vertical-align: middle; }
+.an-target :is(td,th):first-child { text-align: left; }
+.an-target thead th { background: var(--ui-bg); color: var(--muted); font-size: 12px; font-weight: 700; }
+.an-target tbody tr:last-child > * { border-bottom: 0; }
+.an-target tbody tr:focus-within { background: #f5f8ff; }
+.an-target input[type="number"] { width: 108px; min-height: 34px; padding: 6px 10px; font: inherit; font-weight: 600; text-align: right; }
+.an-target-metric { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+.an-target-actual { font-weight: 700; }
+.an-target-progress { display: flex; justify-content: flex-end; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; }
+.an-target-progress progress { width: 64px; height: 6px; accent-color: var(--brand); }
+.an-target-unset { color: var(--muted); font-size: 12px; }
 [data-section="analytics"] .gl-list-tools{display:flex;flex-wrap:wrap;gap:8px}.gl-list-tools select{width:auto}
 </style>
 ${split?`<div class="an-switch">${[["posts","投稿別"],["compare","SNS比較"]].map(([k,v])=>`<button class="an-subtab ${activeAnalyticsTab===k?"active":""}" data-analytics-tab="${k}">${v}</button>`).join("")}</div>`:""}
@@ -28342,12 +28357,31 @@ function analyticsGoalsSubView() {
     <div class="gl-layout">
       <div class="gl-main">
         <!-- ① 今月目標 -->
-<section class="gl-card">
-<div class="gl-sec-head"><h3>${escapeHtml(state.analyticsTargets?.period||"今週")}の目標</h3><label>再レビュー日 ${input("analyticsTargets.reviewDate",reviewDate,"date")}</label></div>
-<p class="panel-note">目標は投稿戦略と共通です。実績は上の投稿日・アカウントで絞り込みます。期間未指定時は全期間です。</p>
-<div style="overflow:auto"><table class="an-target"><thead><tr><th>指標</th><th>目標</th><th>選択範囲の実績</th><th>残り</th><th>達成率</th></tr></thead><tbody>
-${goals.map(g=>`<tr><td>${g.label}${g.unit?"（%）":""}</td><td>${input("analyticsTargets."+g.key,g.target,"number")}</td><td>${g.now.toLocaleString()}${g.unit}</td><td>${g.target?Math.max(0,g.remain).toLocaleString()+(g.unit?"pt":""):"—"}</td><td>${g.target?g.pct+"%":"未設定"}</td></tr>`).join("")}
-</tbody></table></div></section>
+        <section class="gl-card">
+          <div class="gl-sec-head an-target-heading">
+            <div>
+              <h3>${escapeHtml(state.analyticsTargets?.period || "今週")}の目標</h3>
+              <p class="panel-note">目標は投稿戦略と共通です。実績は投稿日とアカウントで絞り込めます。</p>
+            </div>
+            <label class="an-target-date">再レビュー日 ${input("analyticsTargets.reviewDate", reviewDate, "date")}</label>
+          </div>
+          <div class="an-target-scroll">
+            <table class="an-target">
+              <thead><tr><th>指標</th><th>目標</th><th>選択範囲の実績</th><th>残り</th><th>達成率</th></tr></thead>
+              <tbody>
+                ${goals.map(g => `
+                  <tr>
+                    <th scope="row"><span class="an-target-metric"><span class="gl-goal-ico" aria-hidden="true" style="color:${g.color};background:${g.color}1a">${icon(g.icon)}</span>${g.label}${g.unit ? "（%）" : ""}</span></th>
+                    <td>${input("analyticsTargets." + g.key, g.target, "number").replace("<input ", `<input aria-label="${escapeHtml(g.label)}の目標" `)}</td>
+                    <td class="an-target-actual">${g.now.toLocaleString()}${g.unit}</td>
+                    <td>${g.target ? Math.max(0, g.remain).toLocaleString() + (g.unit ? "pt" : "") : "—"}</td>
+                    <td>${g.target ? `<span class="an-target-progress"><progress value="${g.pct}" max="100" aria-label="${escapeHtml(g.label)}の達成率"></progress>${g.pct}%</span>` : '<span class="an-target-unset">未設定</span>'}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </section>
 <div class="an-switch"><button data-an-mode="board" class="an-subtab ${anList?"":"active"}">ボード</button><button data-an-mode="list" class="an-subtab ${anList?"active":""}">一覧</button><button data-gl-add="未着手" class="an-btn-ghost">＋ 改善を追加</button></div>
 
         <!-- ② 今月やる改善（カンバン） -->
