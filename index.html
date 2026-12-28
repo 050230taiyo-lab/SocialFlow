@@ -26894,14 +26894,16 @@ function diHasData(post) {
  * まだ制作途中（アイデア/制作中/承認待ち/差戻し）の投稿は、公開日を過ぎていても対象外にする。
  */
 function diIsInputTarget(post) {
-  if (postIsPublished(post)) return true;
-  if (postWorkflowStage(post) !== "公開" || !["予約済み", "公開準備中"].includes(postPublicationStatus(post))) return false;
+  if (postWorkflowStage(post) !== "公開") return false;
+  const status = postPublicationStatus(post);
+  if (status === "公開済み" || status === "予約済み") return true;
+  if (status !== "公開準備中") return false;
   if (!post.publishAt) return false;
   const t = new Date(post.publishAt).getTime();
   return !Number.isNaN(t) && t <= Date.now();
 }
 
-/** データ入力の対象＝公開済み or 公開予定日時を過ぎた投稿。公開日時の新しい順。 */
+/** 公開済み・予約済み、または公開予定日時を過ぎた公開準備中の投稿。 */
 function diSortedPosts() {
   return state.posts
     .filter(diIsInputTarget)
@@ -27300,7 +27302,7 @@ function analyticsInputSubView() {
       </div>
     </section>
 
-    ${allPublished.length === 0 ? `<div class="panel pad summary-card"><p class="panel-note">データ入力できる投稿がまだありません。<strong>公開予定日時を過ぎた投稿</strong>、または投稿管理で状態を「公開済み」にした投稿が、ここに自動で表示されます。予約済みでも公開日を迎えれば対象になります。</p></div>` : `
+    ${allPublished.length === 0 ? `<div class="panel pad summary-card"><p class="panel-note">入力できる投稿がありません。投稿管理で状態を「予約済み」または「公開済み」にすると、ここに表示されます。</p></div>` : `
     <div class="di-layout">
       <aside class="di-list-panel">
         <div class="di-list-head"><h3>投稿一覧${icon("info")}</h3></div>
