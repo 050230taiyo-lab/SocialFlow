@@ -15545,6 +15545,7 @@ function normalizeState(next) {
     metrics,
     reviewItems: (Array.isArray(next.reviewItems) ? next.reviewItems : base.reviewItems).map((r) => ({
       id: r.id || generateId("rv"),
+      postId: r.postId || "",
       title: r.title || r.theme || "",
       kpi: Array.isArray(r.kpi) ? r.kpi : (r.kpi ? [r.kpi] : []),
       priority: ({ "高": "P1", "中": "P2", "低": "P3" }[r.priority] || (["P1", "P2", "P3"].includes(r.priority) ? r.priority : "P2")),
@@ -17798,12 +17799,14 @@ function exportMetricsCsv() {
   const header = ["投稿", "SNS", "テーマ", "リーチ", "保存", "クリック", "プロフィール遷移", "エンゲージメント率", "CV(相談)", "契約"];
   const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const lines = [header.map(esc).join(",")];
-  state.metrics.forEach((row) => {
+  analyticsRows().forEach((row) => {
     const post = findById(state.posts, row.postId);
     const reach = numberValue(row.reach);
     const engaged = numberValue(row.likes) + numberValue(row.saves) + numberValue(row.commentsCount) + numberValue(row.clicks);
-    const er = row.engagementRate || (reach ? `${Math.round((engaged / reach) * 1000) / 10}%` : "0%");
-    lines.push([post ? post.title : "(投稿不明)", row.channel || post?.channel || "", post?.theme || "", reach, numberValue(row.saves), numberValue(row.clicks), numberValue(row.profileAccess), er, numberValue(row.conversions), numberValue(row.contracts)].map(esc).join(","));
+    const er = reach ? `${Math.round(engaged / reach * 1000) / 10}%` : "";
+    const keys = enteredKeys(row);
+    const value = key => keys.includes(key) ? numberValue(row[key]) : "";
+    lines.push([post.title, row.channel || post.channel, post.theme, value("reach"), value("saves"), value("clicks"), value("profileAccess"), er, value("conversions"), value("contracts")].map(esc).join(","));
   });
   const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
@@ -26803,8 +26806,7 @@ function ensureMetricRow(post) {
 function diHasData(post) {
   const row = state.metrics[findMetricIndexByPostId(post.id)];
   if (!row) return false;
-  return ["reach", "impressions", "likes", "saves", "commentsCount", "clicks", "profileAccess", "conversions", "contracts"]
-    .some((key) => numberValue(row[key]) > 0);
+  return enteredKeys(row).length > 0;
 }
 
 /**
@@ -26827,7 +26829,7 @@ function diIsInputTarget(post) {
 /** 公開済み・予約済み、または公開予定日時を過ぎた公開準備中の投稿。 */
 function diSortedPosts() {
   return state.posts
-    .filter(diIsInputTarget)
+    .filter(diIsInputTarget).filter(anMatches)
     .sort((a, b) => String(b.publishAt || "").localeCompare(String(a.publishAt || "")));
 }
 
@@ -26854,7 +26856,7 @@ function diComputedRates(row) {
   const nonFollowerReach = numberValue(row.nonFollowerReach);
   return [
     { label: "フォロワー外リーチ率", value: `${pct(nonFollowerReach)}%`, formula: `${nonFollowerReach.toLocaleString()} ÷ ${reach.toLocaleString()}` },
-    { label: "エンゲージメント率", value: `${pct(likes + comments + saves + shares)}%`, formula: "(いいね+コメント+保存+シェア) ÷ リーチ" },
+    { label: "エンゲージメント率", value: `${pct(likes + comments + saves + clicks)}%`, formula: "(いいね+コメント+保存+クリック) ÷ リーチ" },
     { label: "保存率", value: `${pct(saves)}%`, formula: `${saves.toLocaleString()} ÷ ${reach.toLocaleString()}` },
     { label: "シェア率", value: `${pct(shares)}%`, formula: `${shares.toLocaleString()} ÷ ${reach.toLocaleString()}` },
     { label: "CTR", value: `${pct(clicks)}%`, formula: `${clicks.toLocaleString()} ÷ ${reach.toLocaleString()}` },
@@ -26865,35 +26867,64 @@ function diComputedRates(row) {
 }
 
 /** 参考UI（SocialFlow）の「分析・レポート」タブ。ダッシュボード／データ入力／投稿別分析／SNS比較／目標・改善のサブタブ構成。 */
+const anFilter = {start:"", end:"", account:""};
+let anList = false;
+const metricKeys = Object.entries(newMetricRow()).filter(([key,v])=>typeof v==="number" && !["saveRate","engagementRate"].includes(key)).map(([key])=>key);
+function enteredKeys(row) {
+  return Array.isArray(row.enteredFields) ? row.enteredFields : metricKeys.filter(k=>numberValue(row[k])>0);
+}
+function anMatches(p) {
+  const d=String(p.publishAt||"").slice(0,10);
+  return (!anFilter.account || p.accountId===anFilter.account) && (!anFilter.start || d>=anFilter.start) && (!anFilter.end || (d && d<=anFilter.end));
+}
+function analyticsRows() {
+  return state.metrics.filter(r=>{const p=metricPost(r);return p && diIsInputTarget(p) && anMatches(p) && enteredKeys(r).length});
+}
+function anValue(r,k){return k==="engagement" ? ["likes","saves","commentsCount","clicks"].reduce((s,key)=>s+numberValue(r[key]),0):numberValue(r[k])}
 function analyticsView() {
+  const eligible=diSortedPosts(), done=eligible.filter(diHasData).length;
+  const split=["posts","compare"].includes(activeAnalyticsTab);
   const subTabs = [
-    ["dashboard", "ダッシュボード"],
+    ["dashboard", "概要"],
     ["input", "データ入力"],
-    ["posts", "投稿別分析"],
-    ["compare", "SNS比較"],
+    ["posts","投稿・SNS分析"],
     ["goals", "目標・改善"],
   ];
-  const range = analyticsDateRange();
   return `
     <section class="section ${activeTab === "analytics" ? "active" : ""}" data-section="analytics">
       <div class="an-head">
         <div class="an-head-title">
           <h2>分析・レポート</h2>
-          <p class="panel-note">データから成果を可視化し、改善アクションにつなげます。</p>
+<p class="panel-note">実績入力済み ${done} / ${eligible.length}件（1項目以上）</p>
         </div>
         <div class="an-head-actions">
-          <span class="an-range">${icon("calendar")}<em>期間</em>${escapeHtml(range.start)} 〜 ${escapeHtml(range.end)}</span>
+<select aria-label="アカウント" data-an-filter="account"><option value="">全アカウント</option>${state.accounts.map(a=>`<option value="${escapeHtml(a.id)}" ${a.id===anFilter.account?"selected":""}>${escapeHtml(a.name||a.handle||"名称未設定")}</option>`).join("")}</select>
+<label>投稿日 <input type="date" data-an-filter="start" aria-label="開始日" value="${anFilter.start}"></label>〜<input type="date" aria-label="終了日" data-an-filter="end" value="${anFilter.end}">
+<button class="an-btn-ghost" data-an-clear>解除</button>
+<details class="an-output"><summary>出力</summary><div>
           <button class="an-btn-ghost" data-action="analytics-export">${icon("download")}<span>エクスポート</span></button>
-          <button class="an-btn-primary" data-action="analytics-report">${icon("spark")}<span>レポートを作成</span></button>
+          <button class="an-btn-primary" data-action="analytics-report">${icon("spark")}<span>集計レポート</span></button>
+</div></details>
         </div>
       </div>
       <div class="an-subtabs">
         <div class="an-subtab-row">
-          ${subTabs.map(([id, label]) => `<button class="an-subtab ${activeAnalyticsTab === id ? "active" : ""}" data-analytics-tab="${id}">${escapeHtml(label)}</button>`).join("")}
+          ${subTabs.map(([id, label]) => `<button class="an-subtab ${(split?'posts':activeAnalyticsTab) === id ? "active" : ""}" data-analytics-tab="${id}">${escapeHtml(label)}</button>`).join("")}
         </div>
-        <span class="an-updated">データ更新：1時間前 ${icon("reset")}</span>
       </div>
-      ${activeAnalyticsTab === "input" ? analyticsInputSubView()
+      <style>
+[data-section="analytics"] .an-kpi-row{grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr))}
+[data-section="analytics"] :is(.gl-layout,.gl-bottom-grid,.cmp-main-grid,.cmp-bottom-grid,.an-mid-grid,.an-bottom-grid){display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+[data-section="analytics"] .an-head-actions{flex-wrap:wrap;align-items:center;font-size:13px}
+.an-head-actions :is(input,select){width:auto;max-width:190px}
+[data-section="analytics"] summary{cursor:pointer;color:#245ada;font-size:14px;font-weight:700;padding:10px}
+.an-output{position:relative}.an-output>div{position:absolute;right:0;background:white;padding:12px;box-shadow:0 6px 25px #15264420;z-index:10;display:grid;gap:8px;min-width:195px}
+.an-switch{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.an-target{width:100%;font-size:13px;text-align:right}.an-target :is(td,th){padding:6px;text-align:right}.an-target :first-child{text-align:left}.an-target input{max-width:130px;min-width:85px}
+[data-section="analytics"] .gl-list-tools{display:flex;flex-wrap:wrap;gap:8px}.gl-list-tools select{width:auto}
+</style>
+${split?`<div class="an-switch">${[["posts","投稿別"],["compare","SNS比較"]].map(([k,v])=>`<button class="an-subtab ${activeAnalyticsTab===k?"active":""}" data-analytics-tab="${k}">${v}</button>`).join("")}</div>`:""}
+${activeAnalyticsTab === "input" ? analyticsInputSubView()
         : activeAnalyticsTab === "posts" ? analyticsPostsSubView()
         : activeAnalyticsTab === "compare" ? analyticsCompareSubView()
         : activeAnalyticsTab === "goals" ? analyticsGoalsSubView()
@@ -26934,7 +26965,7 @@ function metricPost(row) {
 
 /** 公開日時（posts.publishAt）順に並べた分析データ。KPIのスパークライン／前期間比の基準に使う。 */
 function metricsByPublish() {
-  return [...state.metrics]
+  return [...analyticsRows()]
     .map((row) => ({ row, at: metricPost(row)?.publishAt || "" }))
     .sort((a, b) => String(a.at).localeCompare(String(b.at)))
     .map((entry) => entry.row);
@@ -26954,7 +26985,7 @@ function periodDelta(values) {
 /** SNS別のリーチ構成比（metrics.channel を集計）。ドーナツと凡例、SNS比較で共用。 */
 function channelReachBreakdown() {
   const byChannel = new Map();
-  state.metrics.forEach((row) => {
+  analyticsRows().forEach((row) => {
     const ch = row.channel || metricPost(row)?.channel || "その他";
     const cur = byChannel.get(ch) || { channel: ch, reach: 0, count: 0 };
     cur.reach += numberValue(row.reach);
@@ -26969,12 +27000,12 @@ function channelReachBreakdown() {
 
 /** 人気投稿TOP。metrics と posts を postId で突き合わせ、リーチ順に並べる。投稿管理と連動。 */
 function popularPosts(limit = 5) {
-  return state.metrics
+  return analyticsRows()
     .map((row) => {
       const post = metricPost(row);
       const reach = numberValue(row.reach);
       const engaged = numberValue(row.likes) + numberValue(row.saves) + numberValue(row.commentsCount) + numberValue(row.clicks);
-      const er = row.engagementRate ? numberValue(row.engagementRate) : (reach ? Math.round((engaged / reach) * 1000) / 10 : 0);
+      const er = (reach ? Math.round((engaged / reach) * 1000) / 10 : 0);
       return { post, title: post?.title || "(投稿不明)", channel: row.channel || post?.channel || "", reach, er, cv: numberValue(row.conversions) };
     })
     .filter((row) => row.reach > 0)
@@ -26985,7 +27016,7 @@ function popularPosts(limit = 5) {
 /** テーマ別パフォーマンス。posts.theme と metrics を集計し、リーチ順TOP。テーマ管理と連動。 */
 function themeReachPerformance(limit = 5) {
   const byTheme = new Map();
-  state.metrics.forEach((row) => {
+  analyticsRows().forEach((row) => {
     const post = metricPost(row);
     if (!post) return;
     const theme = post.theme || "お知らせ・その他";
@@ -27006,7 +27037,7 @@ function weekdayHourHeatmap() {
   const hourBuckets = [9, 12, 18, 21];
   const days = ["月", "火", "水", "木", "金", "土", "日"];
   const cells = {};
-  state.metrics.forEach((row) => {
+  analyticsRows().forEach((row) => {
     const post = metricPost(row);
     if (!post || !post.publishAt) return;
     const date = new Date(post.publishAt);
@@ -27015,8 +27046,7 @@ function weekdayHourHeatmap() {
     const hour = date.getHours();
     const bucket = hourBuckets.reduce((best, h) => (Math.abs(h - hour) < Math.abs(best - hour) ? h : best), hourBuckets[0]);
     const reach = numberValue(row.reach);
-    const er = row.engagementRate ? numberValue(row.engagementRate)
-      : (reach ? ((numberValue(row.likes) + numberValue(row.saves) + numberValue(row.commentsCount) + numberValue(row.clicks)) / reach) * 100 : 0);
+    if(!reach) return; const er=anValue(row,"engagement")/reach*100;
     const key = `${bucket}-${dayIdx}`;
     if (!cells[key]) cells[key] = { sum: 0, count: 0 };
     cells[key].sum += er;
@@ -27036,16 +27066,16 @@ function heatLevel(er) {
 }
 
 function analyticsDashboardSubView() {
-  const totalReach = state.metrics.reduce((sum, row) => sum + numberValue(row.reach), 0);
-  const totalEngagement = state.metrics.reduce((sum, row) => sum + numberValue(row.likes) + numberValue(row.saves) + numberValue(row.commentsCount) + numberValue(row.clicks), 0);
-  const totalProfile = state.metrics.reduce((sum, row) => sum + numberValue(row.profileAccess), 0);
-  const totalClicks = state.metrics.reduce((sum, row) => sum + numberValue(row.clicks), 0);
-  const totalConversions = state.metrics.reduce((sum, row) => sum + numberValue(row.conversions), 0);
-  const totalContracts = state.metrics.reduce((sum, row) => sum + numberValue(row.contracts), 0);
+  const totalReach = analyticsRows().reduce((sum, row) => sum + numberValue(row.reach), 0);
+  const totalEngagement = analyticsRows().reduce((sum, row) => sum + numberValue(row.likes) + numberValue(row.saves) + numberValue(row.commentsCount) + numberValue(row.clicks), 0);
+  const totalProfile = analyticsRows().reduce((sum, row) => sum + numberValue(row.profileAccess), 0);
+  const totalClicks = analyticsRows().reduce((sum, row) => sum + numberValue(row.clicks), 0);
+  const totalConversions = analyticsRows().reduce((sum, row) => sum + numberValue(row.conversions), 0);
+  const totalContracts = analyticsRows().reduce((sum, row) => sum + numberValue(row.contracts), 0);
   const ordered = metricsByPublish();
   const seriesOf = (fn) => {
     const vals = ordered.map(fn);
-    return vals.length >= 2 ? vals : [Math.round((vals[0] || 0) * 0.7), vals[0] || 0];
+    return vals;
   };
   const kpis = [
     { key: "reach", label: "リーチ", value: totalReach, icon: "eye", color: "#5168f6", series: seriesOf((r) => numberValue(r.reach)) },
@@ -27069,44 +27099,23 @@ function analyticsDashboardSubView() {
   ];
   return `
     <div class="an-kpi-row">
-      ${kpis.map((kpi) => {
-        const delta = periodDelta(kpi.series);
-        const up = delta >= 0;
+      ${kpis.filter(k=>["reach","engagement","clicks","cv1"].includes(k.key)).map((kpi) => {
         return `
         <article class="an-kpi-card">
           <div class="an-kpi-top">
             <span class="an-kpi-icon" style="background:${kpi.color}1a;color:${kpi.color}">${icon(kpi.icon)}</span>
             <span class="an-kpi-label">${escapeHtml(kpi.label)}</span>
           </div>
-          <strong class="an-kpi-value">${kpi.value.toLocaleString()}</strong>
-          <div class="an-kpi-delta">前期間比 <b class="${up ? "up" : "down"}">${up ? "▲" : "▼"} ${Math.abs(delta)}%</b></div>
-          <div class="an-kpi-spark">${sparkline(kpi.series, kpi.color)}</div>
+          <strong class="an-kpi-value">${ordered.some(row=>kpi.key==="engagement"?enteredKeys(row).some(k=>["likes","commentsCount","saves","clicks"].includes(k)):enteredKeys(row).includes(kpi.key==="cv1"?"conversions":kpi.key))?kpi.value.toLocaleString():"—"}</strong>
+${kpi.series.length>1?`<div class="an-kpi-spark" title="投稿ごとの推移">${sparkline(kpi.series,kpi.color)}</div>`:""}
         </article>`;
       }).join("")}
     </div>
 
     <div class="an-mid-grid">
-      <section class="an-card">
-        <h3>SNS別リーチ構成比</h3>
-        <div class="an-donut-wrap">
-          <div class="an-donut" style="background:${conicGradient(channels.map((c) => ({ pct: c.pct, color: c.color })))}">
-            <div class="an-donut-hole"><small>総リーチ</small><strong>${donutReach.toLocaleString()}</strong></div>
-          </div>
-          <div class="an-donut-legend">
-            ${channels.map((c) => `
-              <div class="an-legend-row">
-                <span class="an-legend-name"><i style="background:${c.color}"></i>${escapeHtml(c.channel)}</span>
-                <span class="an-legend-lead"></span>
-                <span class="an-legend-pct">${c.pct}%</span>
-                <span class="an-legend-count">${c.reach.toLocaleString()}</span>
-              </div>
-            `).join("") || `<p class="panel-note">分析データがありません</p>`}
-          </div>
-        </div>
-        <button class="an-more" data-jump="analytics" data-jump-analytics="compare">すべてのSNSを見る ${icon("chevron")}</button>
-      </section>
+<div class="an-switch"><button class="an-subtab active" data-rank="post">投稿別</button><button class="an-subtab" data-rank="theme">テーマ別</button></div>
 
-      <section class="an-card">
+      <section data-ranking="theme" style="display:none" class="an-card">
         <h3>テーマ別パフォーマンス TOP5</h3>
         <div class="an-rank-table">
           <div class="an-rank-head an-theme-cols"><span>順位</span><span>テーマ</span><span>リーチ</span><span>エンゲージメント率</span><span>CV（相談）</span></div>
@@ -27123,7 +27132,7 @@ function analyticsDashboardSubView() {
         <button class="an-more" data-jump="strategy" data-jump-strategy="theme">すべてのテーマを見る ${icon("chevron")}</button>
       </section>
 
-      <section class="an-card">
+      <section data-ranking="post" class="an-card">
         <h3>人気投稿 TOP5</h3>
         <div class="an-rank-table">
           <div class="an-rank-head an-post-cols"><span>順位</span><span>投稿</span><span>SNS</span><span>リーチ</span><span>エンゲージメント率</span><span>CV（相談）</span></div>
@@ -27143,8 +27152,7 @@ function analyticsDashboardSubView() {
     </div>
 
     <div class="an-bottom-grid">
-      <section class="an-card">
-        <h3>曜日・時間帯パフォーマンス <em class="an-sub">（エンゲージメント率）</em></h3>
+<details class="an-card"><summary>曜日・時間帯別の反応率</summary>
         <div class="an-heat">
           <div class="an-heat-grid" style="grid-template-columns:56px repeat(${heat.days.length}, 1fr)">
             <span class="an-heat-corner"></span>
@@ -27154,7 +27162,7 @@ function analyticsDashboardSubView() {
               ${heat.days.map((_, dayIdx) => {
                 const cell = heat.cells[`${h}-${dayIdx}`];
                 const er = cell ? cell.sum / cell.count : null;
-                const level = cell ? heatLevel(er) : { label: "普通", tone: "ok" };
+                const level = heatLevel(er);
                 return `<span class="an-heat-cell tone-${level.tone}" title="${cell ? `ER ${Math.round(er * 10) / 10}%` : "データなし"}">${escapeHtml(level.label)}</span>`;
               }).join("")}
             `).join("")}
@@ -27163,7 +27171,7 @@ function analyticsDashboardSubView() {
             ${legendLevels.map((l) => `<span><i class="tone-${l.tone}"></i>${l.label}</span>`).join("")}
           </div>
         </div>
-      </section>
+</details>
 
       <section class="an-card">
         <h3>おすすめアクション</h3>
@@ -27194,7 +27202,7 @@ function analyticsInputSubView() {
   const pagePosts = filtered.slice(start, start + diPageSize);
   const doneCount = allPublished.filter(diHasData).length;
 
-  if (diPostIndex === null || !state.posts[diPostIndex] || !diIsInputTarget(state.posts[diPostIndex])) {
+  if (diPostIndex === null || !state.posts[diPostIndex] || !allPublished.includes(state.posts[diPostIndex])) {
     diPostIndex = allPublished.length ? state.posts.indexOf(allPublished[0]) : null;
   }
   const post = diPostIndex !== null ? state.posts[diPostIndex] : null;
@@ -27206,24 +27214,8 @@ function analyticsInputSubView() {
       <div><h3>データ入力</h3><p class="panel-note">投稿ごとの実績を入力すると、ダッシュボード・投稿戦略・デザインの各指標に自動反映されます。</p></div>
     </div>
 
-    <section class="di-goal-panel">
-      <div class="di-goal-head">
-        <div><h4>${icon("target")}今月の目標</h4><p class="panel-note">ここで設定した目標が「目標・改善」タブの今月目標カード（進捗バー）に反映されます。</p></div>
-      </div>
-      <div class="di-goal-grid">
-        <label>クリック目標 ${input("analyticsTargets.clicks", numberValue(t.clicks), "number")}</label>
-        <label>保存率目標<em class="di-suffix">%</em> ${input("analyticsTargets.saveRate", numberValue(t.saveRate), "number")}</label>
-        <label>保存数目標 ${input("analyticsTargets.saves", numberValue(t.saves), "number")}</label>
-        <label>反応目標 ${input("analyticsTargets.engagementActions", numberValue(t.engagementActions), "number")}</label>
-        <label>プロフィール遷移目標 ${input("analyticsTargets.profileAccess", numberValue(t.profileAccess), "number")}</label>
-        <label>無料相談 目標<em class="di-suffix">CV1</em> ${input("analyticsTargets.conversions", numberValue(t.conversions), "number")}</label>
-        <label>契約 目標<em class="di-suffix">CV2</em> ${input("analyticsTargets.contracts", numberValue(t.contracts), "number")}</label>
-        <label>リーチ目標<em class="di-suffix">参考</em> ${input("analyticsTargets.reach", numberValue(t.reach), "number")}</label>
-        <label>再レビュー日 ${input("analyticsTargets.reviewDate", t.reviewDate || "", "date")}</label>
-      </div>
-    </section>
 
-    ${allPublished.length === 0 ? `<div class="panel pad summary-card"><p class="panel-note">入力できる投稿がありません。投稿管理で状態を「予約済み」または「公開済み」にすると、ここに表示されます。</p></div>` : `
+    ${allPublished.length === 0 ? `<div class="panel pad summary-card"><p class="panel-note">条件に合う投稿がありません。期間やアカウントをご確認ください。投稿管理で状態を「予約済み」または「公開済み」にすると、ここに表示されます。</p></div>` : `
     <div class="di-layout">
       <aside class="di-list-panel">
         <div class="di-list-head"><h3>投稿一覧${icon("info")}</h3></div>
@@ -27332,7 +27324,7 @@ function diDetailPanel(post, navPos, total) {
   const row = state.metrics[metricIndex];
   const campaign = findById(state.campaigns, post.campaignId);
   const rates = diComputedRates(row);
-  const commonFields = [
+  const basic=["reach","impressions","likes","commentsCount","saves","profileAccess","clicks","conversions","contracts"]; const commonFields = [
     ["followersAtPost", "フォロワー数（投稿時点）"],
     ["reach", "リーチ数"],
     ["nonFollowerReach", "フォロワー外リーチ数"],
@@ -27393,8 +27385,8 @@ function diDetailPanel(post, navPos, total) {
 
       <h4 class="di-section-title">共通指標（全SNS共通）<span class="di-section-hint">実数を入力（自動で率を算出）</span></h4>
       <div class="di-metric-grid">
-        ${commonFields.map(([key, label, suffix]) => `
-          <label>${escapeHtml(label)}${suffix ? `<em class="di-suffix">${suffix}</em>` : ""} ${input(`metrics.${metricIndex}.${key}`, row[key], "number")}</label>
+        ${commonFields.filter(([k])=>basic.includes(k)).map(([key, label, suffix]) => `
+          <label>${escapeHtml(label)}${suffix ? `<em class="di-suffix">${suffix}</em>` : ""} ${input(`metrics.${metricIndex}.${key}`, enteredKeys(row).includes(key)?row[key]:"", "number").replace("<input",'<input placeholder="未入力"')}</label>
         `).join("")}
       </div>
 
@@ -27411,12 +27403,12 @@ function diDetailPanel(post, navPos, total) {
         </div>
       </div>
 
-      <h4 class="di-section-title">SNS固有指標（${escapeHtml(post.channel || "未設定")}）<span class="di-section-hint">左上のSNSを変更すると、対応する指標に切り替わります</span></h4>
+<details><summary>その他の実績・SNS固有指標</summary>
       <div class="di-metric-grid">
-        ${channelSpecificFields.map(([key, label, suffix]) => `
-          <label>${escapeHtml(label)}${suffix ? `<em class="di-suffix">${suffix}</em>` : ""} ${input(`metrics.${metricIndex}.${key}`, row[key], "number")}</label>
+        ${[...commonFields.filter(([k])=>!basic.includes(k)),...channelSpecificFields].map(([key, label, suffix]) => `
+          <label>${escapeHtml(label)}${suffix ? `<em class="di-suffix">${suffix}</em>` : ""} ${input(`metrics.${metricIndex}.${key}`, enteredKeys(row).includes(key)?row[key]:"", "number").replace("<input",'<input placeholder="未入力"')}</label>
         `).join("")}
-      </div>
+      </div></details>
 
       <div class="di-detail-actions">
         <button class="btn" data-di-save="draft">下書き保存</button>
@@ -27431,7 +27423,7 @@ function diDetailPanel(post, navPos, total) {
 
 /** 対象は「データ入力できる投稿」（公開済み or 公開予定日時を過ぎた投稿）。公開日時の新しい順。 */
 function paSortedPosts() {
-  return state.posts.filter(diIsInputTarget)
+  return state.posts.filter(diIsInputTarget).filter(anMatches)
     .sort((a, b) => String(b.publishAt || "").localeCompare(String(a.publishAt || "")));
 }
 
@@ -27465,8 +27457,8 @@ function paRate(value, base) { return base ? (value / base) * 100 : 0; }
 function paKpiSteps(row) {
   const v = (k) => numberValue(row[k]);
   return [
-    { key: "impressions", label: "表示", icon: "eye", value: v("impressions") },
-    { key: "likes", label: "反応", icon: "heart", value: v("likes") },
+    { key: "reach", label: "リーチ", icon: "eye", value: v("impressions") },
+    { key: "likes", label: "反応", icon: "heart", value: anValue(row,"engagement") },
     { key: "saves", label: "保存", icon: "bookmark", value: v("saves") },
     { key: "profileAccess", label: "プロフィール遷移", icon: "users", value: v("profileAccess") },
     { key: "clicks", label: "クリック", icon: "link", value: v("clicks") },
@@ -27476,7 +27468,7 @@ function paKpiSteps(row) {
 }
 
 function paEngagement(row) {
-  const base = numberValue(row.impressions);
+  const base = numberValue(row.reach);
   const v = (k) => numberValue(row[k]);
   const items = [
     { label: "いいね", value: v("likes"), color: "#ec4899" },
@@ -27494,24 +27486,24 @@ function paEngagement(row) {
 
 /** 比較分析：今回／テーマ平均／前回投稿／前回比。率はすべて表示基準。エンゲージメント率は画像準拠でいいね率。 */
 function paComparison(post, row) {
-  const base = numberValue(row.impressions);
-  const themeRows = state.posts.filter((p) => p.theme === post.theme).map(paMetricRow).filter(Boolean);
+  const base = numberValue(row.reach);
+  const themeRows = paSortedPosts().filter(diHasData).filter((p) => p.theme === post.theme).map(paMetricRow).filter(Boolean);
   const avgRate = (k) => {
-    const vals = themeRows.map((r) => paRate(numberValue(r[k]), numberValue(r.impressions))).filter((x) => x > 0);
+    const vals=themeRows.filter(r=>numberValue(r.reach)>0).map(r=>paRate(anValue(r,k),numberValue(r.reach)));
     return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
   };
-  const sameTheme = state.posts.filter((p) => p.theme === post.theme && p.id !== post.id && diIsInputTarget(p))
+  const sameTheme = paSortedPosts().filter(diHasData).filter((p) => p.theme === post.theme && p.id !== post.id && diIsInputTarget(p))
     .sort((a, b) => String(b.publishAt).localeCompare(String(a.publishAt)));
-  const prevPost = sameTheme.find((p) => String(p.publishAt) < String(post.publishAt)) || sameTheme[0] || null;
+  const prevPost = sameTheme.find((p) => String(p.publishAt) < String(post.publishAt)) || null;
   const prevRow = paMetricRow(prevPost);
-  const prevRate = (k) => prevRow ? paRate(numberValue(prevRow[k]), numberValue(prevRow.impressions)) : 0;
+  const prevRate = (k) => prevRow ? paRate(anValue(prevRow,k), numberValue(prevRow.reach)) : 0;
   const defs = [
-    ["保存率", "saves"], ["プロフィール遷移率", "profileAccess"], ["クリック率", "clicks"], ["エンゲージメント率", "likes"],
+    ["保存率", "saves"], ["プロフィール遷移率", "profileAccess"], ["クリック率", "clicks"], ["エンゲージメント率", "engagement"],
   ];
   return defs.map(([label, key]) => {
-    const now = paRate(numberValue(row[key]), base);
+    const now = paRate(anValue(row,key), base);
     const prev = prevRate(key);
-    return { label, now, theme: avgRate(key), prev, delta: prev ? Math.round(((now - prev) / prev) * 100) : (now ? 100 : 0) };
+    return { label, now, theme: avgRate(key), prev: numberValue(prevRow?.reach) ? prev : null, delta: prev && base ? Math.round(((now - prev) / prev) * 100) : null };
   });
 }
 
@@ -27525,7 +27517,7 @@ function analyticsPostsSubView() {
   const start = (page - 1) * paPageSize;
   const pagePosts = filtered.slice(start, start + paPageSize);
 
-  if (paPostIndex === null || !state.posts[paPostIndex] || !diIsInputTarget(state.posts[paPostIndex])) {
+  if (paPostIndex === null || !state.posts[paPostIndex] || !all.includes(state.posts[paPostIndex])) {
     paPostIndex = all.length ? state.posts.indexOf(all[0]) : null;
   }
   const post = paPostIndex !== null ? state.posts[paPostIndex] : null;
@@ -27614,7 +27606,7 @@ function paDetailPanel(post) {
   const index = state.posts.indexOf(post);
   const metricIndex = ensureMetricRow(post);
   const row = state.metrics[metricIndex];
-  const base = numberValue(row.impressions);
+  const base = numberValue(row.reach);
   const iconUrl = socialIcon(post.channel);
   const thumb = thumbnailSrc(post.thumbnail);
   const kpis = paKpiSteps(row);
@@ -27626,7 +27618,7 @@ function paDetailPanel(post) {
   return `
     <section class="pa-detail">
       <div class="pa-detail-head">
-        <h3>投稿詳細</h3>
+        <h3>投稿詳細</h3><button class="an-btn-ghost" data-gl-add="未着手" data-source-post="${escapeHtml(post.id)}">＋ 改善に追加</button>
         <button class="pa-edit-btn" data-open-post="${index}">${icon("pencil")}<span>投稿を編集</span></button>
       </div>
       <div class="pa-hero">
@@ -27708,7 +27700,7 @@ function paDetailPanel(post) {
               </div>
             `).join("")}
           </div>
-          <p class="pa-engage-note">※ () 内は表示に対する割合</p>
+          <p class="pa-engage-note">※ 括弧内はリーチに対する割合</p>
         </section>
       </div>
 
@@ -27723,8 +27715,8 @@ function paDetailPanel(post) {
                   <td>${escapeHtml(c.label)}</td>
                   <td>${c.now.toFixed(2)}%</td>
                   <td>${c.theme.toFixed(2)}%</td>
-                  <td>${c.prev.toFixed(2)}%</td>
-                  <td class="${c.delta >= 0 ? "up" : "down"}">${c.delta >= 0 ? "↑" : "↓"} ${Math.abs(c.delta)}%</td>
+                  <td>${c.prev == null ? "—" : c.prev.toFixed(2)+"%"}</td>
+                  <td class="${c.delta >= 0 ? "up" : "down"}">${c.delta == null ? "—" : (c.delta >= 0 ? "↑" : "↓")+Math.abs(c.delta)+"%"}</td>
                 </tr>
               `).join("")}
             </tbody>
@@ -27806,7 +27798,7 @@ function paAnalysisSummary(row, post) {
 /** 各SNSの実績を metrics から集計し、率指標まで算出。投稿のあるチャネルのみ、リーチ降順。 */
 function cmpChannelStats() {
   const map = new Map();
-  state.metrics.forEach((row) => {
+  analyticsRows().forEach((row) => {
     const post = metricPost(row);
     // フィルタ（テーマ／形式／キャンペーン／担当者）を適用して集計対象を絞る
     if (cmpThemeFilter && (!post || post.theme !== cmpThemeFilter)) return;
@@ -27819,7 +27811,7 @@ function cmpChannelStats() {
     c.posts += 1;
     c.reach += numberValue(row.reach);
     c.impressions += numberValue(row.impressions);
-    c.engaged += numberValue(row.likes) + numberValue(row.saves) + numberValue(row.commentsCount) + numberValue(row.shares);
+    c.engaged += numberValue(row.likes) + numberValue(row.saves) + numberValue(row.commentsCount) + numberValue(row.clicks);
     c.saves += numberValue(row.saves);
     c.clicks += numberValue(row.clicks);
     c.cv += numberValue(row.conversions);
@@ -27878,13 +27870,13 @@ function cmpAccountRole(channel) {
 
 /** チャネル別ベストパフォーマンス投稿（リーチ降順）。 */
 function cmpBestPosts(channel, limit = 3) {
-  return state.metrics
+  return analyticsRows()
     .map((row) => ({ row, post: metricPost(row) }))
     .filter((x) => x.post && (x.row.channel === channel || x.post.channel === channel))
     .map((x) => {
       const imp = numberValue(x.row.impressions), reach = numberValue(x.row.reach);
-      const engaged = numberValue(x.row.likes) + numberValue(x.row.saves) + numberValue(x.row.commentsCount) + numberValue(x.row.shares);
-      return { post: x.post, reach, er: reach ? Math.round(engaged / reach * 1000) / 10 : 0, saveRate: imp ? Math.round(numberValue(x.row.saves) / imp * 1000) / 10 : 0 };
+      const engaged = numberValue(x.row.likes) + numberValue(x.row.saves) + numberValue(x.row.commentsCount) + numberValue(x.row.clicks);
+      return { post: x.post, reach, er: reach ? Math.round(engaged / reach * 1000) / 10 : 0, saveRate: reach ? Math.round(numberValue(x.row.saves) / reach * 1000) / 10 : 0 };
     })
     .sort((a, b) => b.reach - a.reach).slice(0, limit);
 }
@@ -27940,7 +27932,7 @@ function analyticsCompareSubView() {
   if (!rows.length) {
     return `
       <div class="an-subhead"><div><h3>SNS比較</h3><p class="panel-note">各SNSのパフォーマンスを比較し、最適なチャネル戦略を立てましょう。</p></div></div>
-      <div class="panel pad summary-card"><p class="panel-note">比較できるデータがまだありません。データ入力タブで各投稿の実績を入力すると、SNS横断で比較できます。</p></div>`;
+      <div class="panel pad summary-card"><p class="panel-note">条件に合う実績がありません。</p><button class="an-btn-ghost" data-an-clear>条件を解除</button> <button class="an-btn-primary" data-analytics-tab="input">データ入力へ</button></div>`;
   }
   if (!cmpChannel || !rows.find((r) => r.channel === cmpChannel)) cmpChannel = rows[0].channel;
   const detail = cmpChannelDetail(cmpChannel, rows, avg);
@@ -28005,21 +27997,6 @@ function analyticsCompareSubView() {
       <button class="cmp-saveview-btn" data-cmp-saveview>${icon("star")}<span>保存ビュー</span></button>
     </div>
 
-    <div class="cmp-highlights">
-      ${highlights.map((h) => {
-        const iconUrl = socialIcon(h.channel);
-        return `
-        <div class="cmp-hl ${h.warn ? "is-warn" : ""}">
-          <div class="cmp-hl-top">
-            <span class="cmp-hl-ico ${platformClass(h.channel)}">${iconUrl ? `<img src="${iconUrl}" alt="">` : escapeHtml((h.channel || "?").slice(0, 1))}</span>
-            <span class="cmp-hl-label">${escapeHtml(h.label)}</span>
-          </div>
-          <div class="cmp-hl-channel">${escapeHtml(h.channel)}</div>
-          <div class="cmp-hl-value ${h.warn ? "warn" : ""}">${h.warn ? `<span class="cmp-hl-badge">${escapeHtml(h.value)}</span>` : escapeHtml(h.value)}</div>
-          <div class="cmp-hl-sub">${h.crown ? `${escapeHtml(h.sub)} ${icon("star")}` : h.up !== undefined ? `${escapeHtml(h.sub)} ${icon("chart")}` : escapeHtml(h.sub)}</div>
-        </div>`;
-      }).join("")}
-    </div>
 
     <div class="cmp-main-grid">
       <section class="cmp-card cmp-summary">
@@ -28077,7 +28054,7 @@ function analyticsCompareSubView() {
         <p class="cmp-table-note">※ 色は各指標の平均値との比較（<b class="is-good">緑：平均より高い</b> / <b class="is-bad">赤：平均より低い</b>）</p>
       </section>
 
-      <aside class="cmp-card cmp-detail ${cmpDetailEdit ? "is-editing" : ""}">
+<details class="cmp-card cmp-detail ${cmpDetailEdit?"is-editing":""}" ${cmpDetailEdit?"open":""}><summary>SNS詳細・改善提案</summary>
         <div class="cmp-card-head">
           <h3>SNS詳細 <span class="cmp-detail-ch">（${escapeHtml(cmpChannel)}）</span></h3>
           <div class="cmp-detail-head-btns">
@@ -28122,10 +28099,10 @@ function analyticsCompareSubView() {
         </div>
         <button class="cmp-add-action" data-cmp-add-action>${icon("plus")}<span>改善アクションに追加</span></button>
         ` : ""}
-      </aside>
+</details>
     </div>
 
-    <div class="cmp-charts-grid">
+    <details><summary>比較グラフ・構成比・効率</summary><div class="cmp-charts-grid">
       <section class="cmp-card">
         <div class="cmp-card-head">
           <h3>指標別比較グラフ</h3>
@@ -28189,7 +28166,7 @@ function analyticsCompareSubView() {
           </div>
         </div>
       </section>
-    </div>
+    </div></details>
 
     <div class="cmp-bottom-grid">
       <section class="cmp-card">
@@ -28215,18 +28192,6 @@ function analyticsCompareSubView() {
         </div>
       </section>
 
-      <section class="cmp-card cmp-reflect">
-        <h3>改善アクションへ反映する</h3>
-        <p class="panel-note cmp-reflect-note">SNS比較の気づきを、各管理タブへ連携できます</p>
-        <div class="cmp-reflect-grid">
-          <button class="cmp-reflect-btn" data-cmp-reflect="review">${icon("pencil")}<span>改善アクションに追加</span></button>
-          <button class="cmp-reflect-btn" data-cmp-reflect="strategy">${icon("segments")}<span>投稿戦略を更新</span></button>
-          <button class="cmp-reflect-btn" data-cmp-reflect="idea">${icon("lightbulb")}<span>投稿案に追加</span></button>
-          <button class="cmp-reflect-btn" data-cmp-reflect="design">${icon("palette")}<span>デザインテンプレに反映</span></button>
-          <button class="cmp-reflect-btn" data-cmp-reflect="cta">${icon("cursor")}<span>CTAテンプレに追加</span></button>
-          <button class="cmp-reflect-btn" data-cmp-reflect="hashtag">${icon("hash")}<span>ハッシュタグ戦略に追加</span></button>
-        </div>
-      </section>
     </div>
   `;
 }
@@ -28247,7 +28212,7 @@ function glKpiClass(kpi) {
 /** ①今月目標：6つのKPIカード（目標=analyticsTargets、現在=metrics集計、進捗％）。 */
 function glGoalCards() {
   const t = state.analyticsTargets || {};
-  const sum = (k) => state.metrics.reduce((s, r) => s + numberValue(r[k]), 0);
+  const sum = (k) => analyticsRows().reduce((s, r) => s + numberValue(r[k]), 0);
   const totalReach = sum("reach");
   const saveRateNow = totalReach ? Math.round(sum("saves") / totalReach * 1000) / 10 : 0;
   const defs = [
@@ -28377,31 +28342,18 @@ function analyticsGoalsSubView() {
     <div class="gl-layout">
       <div class="gl-main">
         <!-- ① 今月目標 -->
-        <section class="gl-card">
-          <div class="gl-sec-head">
-            <h3><span class="gl-num">①</span> ${escapeHtml(state.analyticsTargets?.period || "今月")}の目標</h3>
-            <button class="gl-head-link" data-gl-jump="input">${icon("pencil")}<span>データ入力へ</span>${icon("chevron")}</button>
-          </div>
-          <div class="gl-goals">
-            ${goals.map((g) => `
-              <div class="gl-goal">
-                <div class="gl-goal-head"><span class="gl-goal-ico" style="color:${g.color};background:${g.color}1a">${icon(g.icon)}</span><span class="gl-goal-label">${escapeHtml(g.label)}</span></div>
-                <div class="gl-goal-target"><label>目標${g.unit ? "（%）" : ""} ${input(`analyticsTargets.${g.key}`, g.target, "number")}</label></div>
-                <div class="gl-goal-nums">
-                  <span><small>現在</small><b>${g.now.toLocaleString()}${g.unit}</b></span>
-                  <span><small>残り</small><b class="gl-goal-remain">${g.remain.toLocaleString()}${g.unit}</b></span>
-                </div>
-                <div class="gl-goal-bar"><i style="width:${g.pct}%;background:${g.color}"></i></div>
-                <div class="gl-goal-pct">${g.pct}%</div>
-              </div>
-            `).join("")}
-          </div>
-        </section>
+<section class="gl-card">
+<div class="gl-sec-head"><h3>${escapeHtml(state.analyticsTargets?.period||"今週")}の目標</h3><label>再レビュー日 ${input("analyticsTargets.reviewDate",reviewDate,"date")}</label></div>
+<p class="panel-note">目標は投稿戦略と共通です。実績は上の投稿日・アカウントで絞り込みます。期間未指定時は全期間です。</p>
+<div style="overflow:auto"><table class="an-target"><thead><tr><th>指標</th><th>目標</th><th>選択範囲の実績</th><th>残り</th><th>達成率</th></tr></thead><tbody>
+${goals.map(g=>`<tr><td>${g.label}${g.unit?"（%）":""}</td><td>${input("analyticsTargets."+g.key,g.target,"number")}</td><td>${g.now.toLocaleString()}${g.unit}</td><td>${g.target?Math.max(0,g.remain).toLocaleString()+(g.unit?"pt":""):"—"}</td><td>${g.target?g.pct+"%":"未設定"}</td></tr>`).join("")}
+</tbody></table></div></section>
+<div class="an-switch"><button data-an-mode="board" class="an-subtab ${anList?"":"active"}">ボード</button><button data-an-mode="list" class="an-subtab ${anList?"active":""}">一覧</button><button data-gl-add="未着手" class="an-btn-ghost">＋ 改善を追加</button></div>
 
         <!-- ② 今月やる改善（カンバン） -->
-        <section class="gl-card">
+        <section style="display:${anList?"none":"block"}" class="gl-card">
           <div class="gl-sec-head">
-            <h3><span class="gl-num">②</span> 今月やる改善 <span class="gl-sec-note">（ドラッグ＆ドロップでステータスを更新）</span></h3>
+            <h3>今月やる改善 <span class="gl-sec-note">（ドラッグ＆ドロップでステータスを更新）</span></h3>
             <button class="gl-head-btn">${icon("settings")}<span>カンバン設定</span></button>
           </div>
           <div class="gl-kanban">
@@ -28418,9 +28370,9 @@ function analyticsGoalsSubView() {
         </section>
 
         <!-- ④ 改善アクション一覧 -->
-        <section class="gl-card">
+        <section data-gl-list style="display:${anList?"block":"none"}" class="gl-card">
           <div class="gl-sec-head">
-            <h3><span class="gl-num">④</span> 改善アクション一覧</h3>
+            <h3>改善アクション一覧</h3>
             <div class="gl-list-tools">
               <select data-gl-filter="status"><option value="">すべてのステータス</option>${["未着手", "進行中", "確認中", "完了"].map((s) => `<option value="${s}" ${glStatusFilter === s ? "selected" : ""}>${s}</option>`).join("")}</select>
               <select data-gl-filter="owner"><option value="">すべての担当者</option>${[...new Set(state.reviewItems.map((r) => r.owner).filter(Boolean))].map((o) => `<option value="${escapeHtml(o)}" ${glOwnerFilter === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}</select>
@@ -28465,24 +28417,9 @@ function analyticsGoalsSubView() {
         </section>
 
         <div class="gl-bottom-grid">
-          <!-- ⑤ 完了した改善 -->
-          <section class="gl-card" data-gl-list>
-            <div class="gl-sec-head"><h3><span class="gl-num">⑤</span> 完了した改善</h3><button class="gl-head-link" data-gl-filter-done>すべて見る ${icon("chevron")}</button></div>
-            <div class="gl-done-list">
-              ${completed.slice(0, 6).map((r) => `
-                <div class="gl-done-row">
-                  <span class="gl-done-check">${icon("check")}</span>
-                  <span class="gl-done-title">${escapeHtml(r.title)}</span>
-                  ${r.kpi[0] ? `<span class="gl-tag ${glKpiClass(r.kpi[0])}">${escapeHtml(r.kpi[0])}</span>` : ""}
-                  <span class="gl-done-date">${escapeHtml((r.completedAt || r.reviewDate || "").slice(5).replace("-", "/"))}</span>
-                </div>
-              `).join("") || `<p class="gl-empty">完了した改善はまだありません</p>`}
-            </div>
-          </section>
-
           <!-- ⑥ 効果測定 -->
           <section class="gl-card">
-            <div class="gl-sec-head"><h3><span class="gl-num">⑥</span> 効果測定 <span class="gl-sec-note">（Before → After）</span></h3><button class="gl-head-link" data-gl-effects-all>すべて見る ${icon("chevron")}</button></div>
+            <div class="gl-sec-head"><h3>効果測定 <span class="gl-sec-note">（Before → After）</span></h3><button class="gl-head-link" data-gl-effects-all>すべて見る ${icon("chevron")}</button></div>
             <div class="gl-effects">
               ${(state.effectMeasures || []).map((e) => `
                 <div class="gl-effect">
@@ -28502,38 +28439,6 @@ function analyticsGoalsSubView() {
         </div>
       </div>
 
-      <aside class="gl-side">
-        <!-- ③ 改善の追加元 -->
-        <section class="gl-side-card">
-          <div class="gl-side-head"><h3><span class="gl-num">③</span> 改善の追加元 <span class="gl-sec-note">（作成元）</span></h3></div>
-          <p class="gl-side-note">クリックすると各タブへ移動して改善を作成できます</p>
-          <div class="gl-side-list">
-            ${sources.map((s) => `<button class="gl-side-row" data-gl-source="${escapeHtml(s.key)}"><span class="gl-side-ico ${glKpiClass(s.key)}">${icon(s.icon)}</span><span class="gl-side-name">${escapeHtml(s.key)}</span><span class="gl-side-desc">${escapeHtml(s.desc)}</span></button>`).join("")}
-          </div>
-        </section>
-        <!-- ④ 改善の反映先 -->
-        <section class="gl-side-card">
-          <div class="gl-side-head"><h3><span class="gl-num">④</span> 改善の反映先</h3></div>
-          <p class="gl-side-note">クリックすると反映先タブへ移動します</p>
-          <div class="gl-side-list">
-            ${reflects.map((s) => `<button class="gl-side-row" data-gl-reflect="${escapeHtml(s.key)}"><span class="gl-side-ico blue">${icon(s.icon)}</span><span class="gl-side-name">${escapeHtml(s.key)}</span><span class="gl-side-desc">${escapeHtml(s.desc)}</span></button>`).join("")}
-          </div>
-        </section>
-        <!-- ⑤ 影響KPI -->
-        <section class="gl-side-card">
-          <div class="gl-side-head"><h3><span class="gl-num">⑤</span> 影響KPI <span class="gl-sec-note">（改善のゴール）</span></h3></div>
-          <p class="gl-side-note">各改善の影響KPIは、改善カードをクリックして編集します</p>
-          <div class="gl-kpi-row">
-            ${goalKpis.map((k) => `<div class="gl-kpi-item"><span class="gl-kpi-ico ${k.cls}">${icon(k.icon)}</span><span>${k.label}</span></div>`).join("")}
-          </div>
-        </section>
-        <!-- ⑥ 再レビュー日 -->
-        <section class="gl-side-card">
-          <div class="gl-side-head"><h3><span class="gl-num">⑥</span> 再レビュー日</h3></div>
-          <label class="gl-review-date">${icon("calendar")}${input("analyticsTargets.reviewDate", reviewDate, "date")}</label>
-          <p class="gl-review-note">改善効果を検証する予定日（直接編集できます）</p>
-        </section>
-      </aside>
     </div>
   `;
 }
@@ -29360,6 +29265,23 @@ function bindEvents() {
       render();
     });
   });
+document.querySelectorAll("[data-an-filter]").forEach(el=>el.onchange=()=>{
+  const next={...anFilter,[el.dataset.anFilter]:el.value};
+  if(next.end && next.start>next.end){el.value=anFilter[el.dataset.anFilter];showSaved("終了日は開始日以降にしてください");return}
+  collectFormValues(); Object.assign(anFilter,next); diPage=paPage=1;render();
+});
+document.querySelectorAll("[data-an-clear]").forEach(el=>el.onclick=()=>{
+  collectFormValues();
+  Object.assign(anFilter,{start:"",end:"",account:""});
+  cmpThemeFilter=cmpFormatFilter=cmpCampaignFilter=cmpOwnerFilter="";
+  diPage=paPage=1;
+  render();
+});
+document.querySelectorAll("[data-an-mode]").forEach(el=>el.onclick=()=>{collectFormValues();anList=el.dataset.anMode==="list";render()});
+document.querySelectorAll("[data-rank]").forEach(el=>el.onclick=()=>{
+  document.querySelectorAll("[data-ranking]").forEach(x=>x.style.display=x.dataset.ranking===el.dataset.rank?"block":"none");
+  document.querySelectorAll("[data-rank]").forEach(x=>x.classList.toggle("active",x===el));
+});
   document.querySelectorAll("[data-analytics-tab]").forEach((el) => {
     el.addEventListener("click", () => {
       collectFormValues();
@@ -29773,7 +29695,11 @@ function bindEvents() {
   // エクスポート/CSVボタンは複数タブに同じ data-action があるため querySelectorAll で全て登録する
   document.querySelectorAll("[data-action='analytics-export']").forEach((el) => el.addEventListener("click", () => exportMetricsCsv()));
   const analyticsReportBtn = document.querySelector("[data-action='analytics-report']");
-  if (analyticsReportBtn) analyticsReportBtn.addEventListener("click", () => showSaved("レポートのひな型はデータ入力の実績から自動生成されます"));
+if(analyticsReportBtn) analyticsReportBtn.onclick=()=>{
+  collectFormValues();
+  const lines=["SocialFlow 集計レポート", (anFilter.start||"指定なし")+" 〜 "+(anFilter.end||"指定なし"),state.accounts.find(a=>a.id===anFilter.account)?.name||"全アカウント","入力済み "+analyticsRows().length+"件",...glGoalCards().map(g=>g.label+"　"+g.now+g.unit+" / 目標 "+(g.target?g.target+g.unit:"未設定"))];
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([lines.join("\n")],{type:"text/plain;charset=utf-8"}));a.download="SocialFlow-report.txt";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+};
 
   // SNS比較：絞り込み（テーマ/形式/キャンペーン/担当者）
   document.querySelectorAll("[data-cmp-filter]").forEach((el) => {
@@ -30600,6 +30526,12 @@ function bindEvents() {
   document.querySelectorAll("[data-path]").forEach((field) => {
     field.addEventListener("input", () => {
       const path = field.dataset.path;
+      if(field.type==="number" && path.startsWith("metrics.")){
+        const [,idx,key]=path.split("."), row=state.metrics[idx];
+        const keys=new Set(enteredKeys(row));
+        if(field.value==="")keys.delete(key);else keys.add(key);
+        row.enteredFields=[...keys];
+      }
       setValue(path, fieldValue(field));
       if (path.startsWith("analyticsTargets.")) {
         document.querySelectorAll(`[data-path="${path}"]`).forEach((peer) => {
@@ -31057,7 +30989,10 @@ function bindEvents() {
   document.querySelectorAll("[data-gl-effects-all]").forEach((el) => el.addEventListener("click", () => { el.closest(".gl-card")?.scrollIntoView({ behavior: "smooth", block: "start" }); showSaved("効果測定の一覧を表示しています"); }));
   document.querySelectorAll("[data-gl-add]").forEach((el) => el.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    addRow("review", { title: "新しい改善アクション", status: el.dataset.glAdd, priority: "P2", kpi: [], relatedSns: [], reflect: [], source: "手動作成", reviewDate: (state.analyticsTargets || {}).reviewDate || "" });
+    collectFormValues();
+    const p=state.posts.find(x=>x.id===el.dataset.sourcePost);
+    if(p){activeAnalyticsTab="goals";anList=false}
+    addRow("review", { title: "新しい改善アクション", status: el.dataset.glAdd, priority: "P2", kpi: [], relatedSns: [], reflect: [], source:"手動作成", ...(p?{postId:p.id,title:(p.title||"無題")+" の改善",owner:p.owner||"",relatedPosts:p.title||"無題",relatedSns:p.channel?[p.channel]:[],source:"投稿別分析"}:{}), reviewDate: (state.analyticsTargets || {}).reviewDate || "" });
     glEditIndex = state.reviewItems.length - 1; // 追加直後に編集モーダルを開く
     persist(false); render();
   }));
