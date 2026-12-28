@@ -17137,31 +17137,47 @@ function teamTaskSortFn(a, b) {
   const av = a.due || "9999", bv = b.due || "9999";
   return teamTaskSort === "due-desc" ? bv.localeCompare(av) : av.localeCompare(bv);
 }
+let teamTaskPeriod = "";
+function teamTaskMatchesPeriod(task, period, today = teamTodayKey()) {
+  if (!period) return true;
+  if (task.status === "完了") return false;
+  if (period === "task-today") return task.due === today;
+  return /^\d{4}-\d\d-\d\d$/.test(task.due) && task.due < today;
+}
 function teamFilteredTasks() {
-  return teamTasks().filter((t) => dateWithin(t.due, teamDateFrom, teamDateTo) && (!teamTaskTabFilter || t.tab === teamTaskTabFilter) && (!teamTaskStatusFilter || t.status === teamTaskStatusFilter)).sort(teamTaskSortFn);
+  return teamTasks().filter((t) => teamTaskMatchesPeriod(t, teamTaskPeriod) && (!teamTaskTabFilter || t.tab === teamTaskTabFilter) && (!teamTaskStatusFilter || t.status === teamTaskStatusFilter)).sort(teamTaskSortFn);
+}
+
+function teamTaskEditControl(task) {
+  const source = teamTabRefs[task.tab]?.tab;
+  if (task.id.startsWith("t-post-")) {
+    const index = state.posts.findIndex((post) => `t-post-${post.id}` === task.id);
+    return index < 0 ? "" : `<button class="btn small" data-open-post="${index}">編集</button>`;
+  }
+  if (task.id.startsWith("t-rv-") && canEdit("analytics")) {
+    const index = state.reviewItems.findIndex((item) => `t-rv-${item.id}` === task.id);
+    const item = state.reviewItems[index];
+    if (item) return `<details><summary>編集</summary><div class="fields">
+      <label>タスク名 ${input(`reviewItems.${index}.title`, item.title)}</label>
+      <label>担当者 ${input(`reviewItems.${index}.owner`, item.owner)}</label>
+      <label>期限 ${input(`reviewItems.${index}.due`, item.due, "date")}</label>
+      <label>状態 ${select(`reviewItems.${index}.status`, item.status, ["未着手", "進行中", "確認中", "完了"])}</label>
+      <button class="btn small" data-team-task-save>保存</button>
+    </div></details>`;
+  }
+  return source ? `<button class="btn small" data-team-jump="${source}">詳細へ</button>` : "";
 }
 
 /** ⑤承認待ち：各タブの承認・確認が必要な項目を集約。 */
 function teamApprovals() {
-  const list = [];
-  (state.posts || []).forEach((p) => {
-    if (!postIsPublished(p) && postWorkflowStage(p) !== "公開") {
-      list.push({ id: "ap-post-" + p.id, title: p.title || "投稿", sub: "投稿の公開承認", tab: "投稿管理", channel: p.channel,
-        due: (p.publishAt || p.due || "").slice(0, 10), time: (p.publishAt || "").slice(11, 16), priority: p.priority || "中", status: p.approval === "確認中" ? "進行中" : "未完了" });
-    }
-  });
-  const oc = (state.comments || []).filter((c) => !c.archived && c.status === "未対応");
-  if (oc.length) list.push({ id: "ap-cmt", title: `コメント返信（${oc.length}件）`, sub: "未返信のコメント対応", tab: "コメント管理", channel: "", due: teamTodayKey(), time: "終日", priority: "高", status: "未完了" });
-  (state.campaigns || []).forEach((c) => {
-    if (c.status === "進行中") list.push({ id: "ap-camp-" + c.id, title: "キャンペーン画像の確認", sub: c.name || "", tab: "キャンペーン", channel: "", due: teamTodayKey(), time: "", priority: "中", status: "進行中" });
-  });
-  const unan = (state.competitorPosts || []).filter((cp) => !cp.analyzed).length;
-  if (unan) list.push({ id: "ap-cmp", title: `競合投稿分析を1件追加`, sub: "未分析の競合投稿", tab: "競合分析", channel: "", due: teamTodayKey(), time: "", priority: "中", status: "未完了" });
-  (state.reviewItems || []).filter((r) => r.status === "進行中").slice(0, 1).forEach((r) => {
-    list.push({ id: "ap-rv-" + r.id, title: "CTA改善案の実施", sub: r.title || r.nextAction || "", tab: "改善管理", channel: "", due: (r.due || teamTodayKey()).slice(0, 10), time: "", priority: r.priority === "P1" ? "高" : "中", status: r.status === "進行中" ? "進行中" : "未完了" });
-  });
-  return list.filter((item) => dateWithin(item.due, teamDateFrom, teamDateTo)).slice(0, 6);
+  return state.posts.filter((post) => postWorkflowStage(post) === "確認").map((post) => ({
+    id: `ap-post-${post.id}`, title: post.title || "名称未設定の投稿",
+    sub: post.approver ? `承認担当：${post.approver}` : "投稿の公開承認",
+    tab: "投稿管理", channel: post.channel, due: (post.publishAt || post.due || "").slice(0, 10),
+    time: (post.publishAt || "").slice(11, 16),
+  }));
 }
+
 
 /** ③今日の担当：members.todayPlan を時間割に落とす（10:00〜）。 */
 function teamGuessTab(text) {
@@ -17282,26 +17298,11 @@ function teamMyTasks() {
 
 /** ①KPI（7枚）。可能な限り実データから集計。 */
 function teamKpis() {
-  const members = state.members || [];
-  const tasks = teamTasks().filter((t) => dateWithin(t.due, teamDateFrom, teamDateTo));
-  const focusDay = teamDateFrom || teamTodayKey();
-  const todayTasks = tasks.filter((t) => (t.due || "").slice(0, 10) === focusDay);
-  const incompleteToday = todayTasks.filter((t) => t.status !== "完了").length;
-  const approvals = teamApprovals();
-  const doneInRange = (state.reviewItems || []).filter((r) => r.status === "完了" && dateWithin(r.completedAt, teamDateFrom, teamDateTo)).length
-    + (state.posts || []).filter((p) => postIsPublished(p) && dateWithin(p.publishAt, teamDateFrom, teamDateTo)).length;
-  const overdue = tasks.filter((t) => t.status !== "完了" && /^\d{4}-\d\d-\d\d/.test(t.due || "") && t.due < focusDay).length;
-  const scheduled = (state.posts || []).filter((p) => dateWithin(p.publishAt, teamDateFrom, teamDateTo)).length;
-  const util = members.length ? Math.round(members.reduce((s, m) => s + (Number(m.utilization) || 0), 0) / members.length) : 0;
-  const active = members.filter((m) => m.status === "稼働中").length;
+  const tasks = teamTasks();
   return [
-    { icon: "users", tone: "indigo", label: "メンバー数", value: members.length, sub: `稼働中 ${active}名`, tab: "" },
-    { icon: "clipboard", tone: "green", label: "本日のタスク", value: todayTasks.length, sub: `未完了 ${incompleteToday}`, filter: { type: "task-today" } },
-    { icon: "flag", tone: "amber", label: "承認待ち", value: approvals.length, sub: `未対応 ${approvals.filter((a) => a.status !== "進行中").length}`, filter: { type: "approvals" } },
-    { icon: "check", tone: "blue", label: "期間内完了", value: doneInRange, sub: "選択期間", filter: { type: "done" } },
-    { icon: "reset", tone: "red", label: "遅延タスク", value: overdue, sub: "期限超過", filter: { type: "overdue" } },
-    { icon: "calendar", tone: "teal", label: "期間内の投稿予定", value: scheduled, sub: "選択期間", tab: "schedule" },
-    { icon: "pie", tone: "violet", label: "チーム稼働率", value: util + "%", sub: "目標 80%", tab: "" },
+    { icon: "clipboard", tone: "green", label: "今日の未完了", value: tasks.filter((t) => teamTaskMatchesPeriod(t, "task-today")).length, sub: "今日が期限のタスク", filter: { type: "task-today" } },
+    { icon: "reset", tone: "red", label: "期限超過", value: tasks.filter((t) => teamTaskMatchesPeriod(t, "overdue")).length, sub: "期限を過ぎたタスク", filter: { type: "overdue" } },
+    { icon: "flag", tone: "amber", label: "承認待ち", value: teamApprovals().length, sub: "確認ステージの投稿", filter: { type: "approvals" } },
   ];
 }
 
@@ -17346,32 +17347,17 @@ function teamExportMembersCsv() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   showSaved("メンバー一覧をCSVで書き出しました");
 }
-/** 1件承認：対象タブの元レコードを承認状態へ更新。 */
-function teamApproveOne(id) {
-  const ap = teamApprovals().find((a) => a.id === id) || teamApprovals()[0];
-  if (!ap) { showSaved("承認対象はありません"); return; }
-  if (ap.id.startsWith("ap-post-")) { const p = findById(state.posts, ap.id.slice(8)); if (p) p.approval = "承認済み"; }
-  else if (ap.id === "ap-cmt") { (state.comments || []).filter((c) => !c.archived && c.status === "未対応").slice(0, 1).forEach((c) => { c.status = "対応中"; }); }
-  else if (ap.id.startsWith("ap-rv-")) { const r = findById(state.reviewItems, ap.id.slice(6)); if (r) r.status = "確認中"; }
-  else if (ap.id.startsWith("ap-camp-")) { const c = findById(state.campaigns, ap.id.slice(8)); if (c && (c.kaizen || [])[0]) c.kaizen[0].done = true; }
-  persist(); render(); showSaved("承認しました");
-}
-/** 1件差し戻し：投稿は要修正へ、それ以外は状態を戻す。 */
-function teamRejectOne(id) {
-  const ap = teamApprovals().find((a) => a.id === id) || teamApprovals()[0];
-  if (!ap) { showSaved("差し戻し対象はありません"); return; }
-  if (ap.id.startsWith("ap-post-")) { const p = findById(state.posts, ap.id.slice(8)); if (p) p.approval = "要修正"; }
-  else if (ap.id.startsWith("ap-rv-")) { const r = findById(state.reviewItems, ap.id.slice(6)); if (r) r.status = "未着手"; }
-  persist(); render(); showSaved("差し戻しました");
-}
-function teamApproveNext() { const ap = teamApprovals()[0]; if (ap) teamApproveOne(ap.id); else showSaved("承認対象はありません"); }
-function teamRejectNext() { const ap = teamApprovals()[0]; if (ap) teamRejectOne(ap.id); else showSaved("差し戻し対象はありません"); }
 function teamKpiAction(type) {
+  if (type === "approvals") {
+    document.getElementById("team-approvals")?.scrollIntoView({ block: "nearest" });
+    return;
+  }
   collectFormValues();
-  if (type === "done") teamTaskStatusFilter = "完了";
-  else if (type === "overdue") teamTaskStatusFilter = "未完了";
-  else if (type === "task-today") teamTaskStatusFilter = "";
+  teamTaskPeriod = type;
+  teamTaskTabFilter = "";
+  teamTaskStatusFilter = "";
   render();
+  document.getElementById("team-task-list")?.scrollIntoView({ block: "start" });
 }
 
 /** SNSアカウント設定（旧アカウント管理タブ）。teamタブ下部の折りたたみへ格納し、データ(state.accounts)は保持。 */
@@ -17408,25 +17394,32 @@ function accountsView() {
   const me = teamCurrentMember();
   const kpis = teamKpis();
   const members = state.members || [];
-  const duty = teamTodayDuty();
   const approvals = teamApprovals();
   const tasks = teamFilteredTasks();
   const prod = teamProductivity();
-  const alerts = teamAlerts();
   const myTasks = teamMyTasks();
-  const days = teamWeekDays();
-  const sched = teamScheduleEvents();
-  const schedMembers = members.slice(0, 5);
   return `
     <section class="section tm-section ${activeTab === "accounts" ? "active" : ""}" data-section="accounts">
+      <style>
+        #app .tm-section .tm-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        #app .tm-section .tm-row--top { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        #app .tm-section .tm-row--mid { grid-template-columns: minmax(0, 1fr); }
+        #app .tm-section .tm-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+        #app .tm-section .tm-filters select { width: auto; max-width: 100%; }
+        #app .tm-section .tm-card, #app .tm-section .tm-kpi { border-radius: 14px; }
+        #app .tm-section .tm-kpi-label { font-size: 14px; }
+        #app .tm-section .tm-table-wrap { max-height: 480px; overflow: auto; }
+        @media (max-width: 700px) {
+          #app .tm-section .tm-row--top { grid-template-columns: minmax(0, 1fr); }
+          #app .tm-section .tm-kpis { grid-template-columns: minmax(0, 1fr); }
+        }
+      </style>
       <div class="tm-head">
         <div class="tm-head-title">
           <h2>チーム ${icon("info")}</h2>
-          <p class="panel-note">チームのタスク・進捗・スケジュールを一元管理し、スムーズな運用をサポートします。</p>
+          <p class="panel-note">担当者・期限・承認待ちの投稿を確認できます。</p>
         </div>
         <div class="tm-head-actions">
-          <label class="tm-range date-range-editor">${icon("calendar")}<span>期間：</span><input type="date" data-team-date="from" value="${escapeHtml(teamDateFrom)}"><i>〜</i><input type="date" data-team-date="to" value="${escapeHtml(teamDateTo)}"></label>
-          <button class="tm-btn-ghost" data-team-export>${icon("download")}<span>エクスポート</span></button>
           <button class="tm-btn-primary" data-team-add-task>${icon("plus")}<span>タスクを作成</span></button>
           <details class="tm-me">
             <summary>${teamAvatar(me, "tm-avatar--lg")}<span class="tm-me-txt"><strong>${escapeHtml(me ? me.name : "未設定")}</strong><small>${escapeHtml(me ? me.role : "")}</small></span>${myTasks.length ? `<span class="tm-me-badge">${myTasks.length}</span>` : ""}${icon("chevron")}</summary>
@@ -17455,18 +17448,16 @@ function accountsView() {
       <div class="tm-row tm-row--top">
         <!-- ② メンバー一覧 -->
         <div class="card tm-card">
-          <div class="tm-card-h"><h3><span class="tm-ico">${icon("users")}</span>メンバー一覧</h3><button class="tm-add" data-team-add-member>${icon("plus")}<span>メンバーを追加</span></button></div>
+          <div class="tm-card-h"><h3><span class="tm-ico">${icon("users")}</span>メンバー一覧（${members.length}）</h3><button class="tm-add" data-team-add-member>${icon("plus")}<span>メンバーを追加</span></button></div>
           <div class="tm-table-wrap">
             <table class="tm-table tm-members">
-              <thead><tr><th>メンバー</th><th>役割</th><th>担当SNS</th><th>担当キャンペーン</th><th>稼働率</th><th>ステータス</th><th></th></tr></thead>
+              <thead><tr><th>メンバー</th><th>役割</th><th>担当SNS</th><th>ステータス</th><th></th></tr></thead>
               <tbody>
                 ${members.map((m) => `
                   <tr>
                     <td><span class="tm-owner">${teamAvatar(m)}<span>${escapeHtml(m.name)}</span></span></td>
                     <td class="tm-role">${escapeHtml(m.role || "—")}</td>
                     <td><span class="tm-snsrow">${(m.sns || []).map((s) => `<span class="tm-sns" title="${escapeHtml(s)}">${teamSnsIcon(s)}</span>`).join("") || "—"}</span></td>
-                    <td class="tm-camp">${(m.campaigns && m.campaigns.length) ? escapeHtml(m.campaigns[0]) + (m.campaigns.length > 1 ? ` <em>+${m.campaigns.length - 1}</em>` : "") : "—"}</td>
-                    <td class="tm-util">${Number(m.utilization) || 0}%</td>
                     <td><span class="tm-pill tm-pill--live">${escapeHtml(m.status || "稼働中")}</span></td>
                     <td><button class="tm-icobtn" data-team-edit-member="${m.id}" title="編集">${icon("pencil")}</button></td>
                   </tr>`).join("")}
@@ -17475,28 +17466,8 @@ function accountsView() {
           </div>
         </div>
 
-        <!-- ③ 今日の担当 -->
-        <div class="card tm-card">
-          <div class="tm-card-h"><h3><span class="tm-ico">${icon("calendar")}</span>今日の担当 <em class="tm-sub">（予定）</em></h3><button class="tm-link" data-team-jump="schedule">すべて見る ${icon("chevron")}</button></div>
-          <div class="tm-table-wrap">
-            <table class="tm-table tm-duty">
-              <thead><tr><th>時間</th><th>担当者</th><th>タスク</th><th>関連タブ</th><th>ステータス</th></tr></thead>
-              <tbody>
-                ${duty.map((d) => `
-                  <tr>
-                    <td class="tm-time">${d.time}</td>
-                    <td><span class="tm-owner">${teamAvatar(d.member)}<span>${escapeHtml(d.member ? d.member.name : (d.ownerLabel || "未割当"))}</span></span></td>
-                    <td>${escapeHtml(d.task)}</td>
-                    <td>${teamTabChip(d.tab)}</td>
-                    <td>${teamStatusPill(d.status)}</td>
-                  </tr>`).join("")}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
         <!-- ⑤ 承認待ち -->
-        <div class="card tm-card">
+        <div class="card tm-card" id="team-approvals">
           <div class="tm-card-h"><h3><span class="tm-ico">${icon("check")}</span>承認待ち</h3></div>
           <div class="tm-approvals">
             ${approvals.map((a) => `
@@ -17504,18 +17475,19 @@ function accountsView() {
                 <span class="tm-appr-ic">${a.channel ? teamSnsIcon(a.channel) : icon((teamTabRefs[a.tab] || {}).icon || "flag")}</span>
                 <div class="tm-appr-main"><strong>${escapeHtml(a.title)}</strong>${a.sub ? `<small>${escapeHtml(a.sub)}</small>` : ""}</div>
                 <div class="tm-appr-meta"><span class="tm-appr-date">${teamFmtDate(a.due)}${a.time ? " " + a.time : ""}</span><span class="tm-appr-tab">${escapeHtml(a.tab)}</span></div>
-                <div class="tm-appr-tags">${teamPriorityPill(a.priority)}${teamStatusPill(a.status)}<span class="tm-appr-btns"><button class="tm-mini tm-mini-ok" data-team-approve-one="${a.id}" title="この項目を承認">${icon("check")}</button><button class="tm-mini tm-mini-ng" data-team-reject-one="${a.id}" title="この項目を差し戻し">${icon("undo")}</button></span></div>
+                <button class="btn small" data-open-post="${state.posts.findIndex((post) => `ap-post-${post.id}` === a.id)}">内容を確認</button>
               </div>`).join("")}
           </div>
-          <div class="tm-appr-actions"><button class="tm-btn-ok" data-team-approve>先頭を承認</button><button class="tm-btn-ng" data-team-reject>先頭を差し戻し</button></div>
+          ${approvals.length ? "" : `<p class="panel-note">承認待ちはありません。</p>`}
         </div>
       </div>
 
-      <div class="tm-row tm-row--mid">
+      <div class="tm-row tm-row--mid" id="team-task-list">
         <!-- ④ タスク一覧 -->
         <div class="card tm-card">
           <div class="tm-card-h"><h3><span class="tm-ico">${icon("clipboard")}</span>タスク一覧 <em class="tm-sub">（全体）</em></h3></div>
           <div class="tm-filters">
+            <select class="tm-select" aria-label="期限" data-team-task-period>${[["", "すべての期限"], ["task-today", "今日の未完了"], ["overdue", "期限超過"]].map(([id, label]) => `<option value="${id}" ${teamTaskPeriod === id ? "selected" : ""}>${label}</option>`).join("")}</select>
             <select class="tm-select" data-team-filter="tab">${["", "投稿管理", "コメント管理", "改善管理", "競合分析", "キャンペーン"].map((v) => `<option value="${escapeHtml(v)}" ${v === teamTaskTabFilter ? "selected" : ""}>${escapeHtml(v || "すべてのタブ")}</option>`).join("")}</select>
             <select class="tm-select" data-team-filter="status">${["", "未完了", "進行中", "完了"].map((v) => `<option value="${escapeHtml(v)}" ${v === teamTaskStatusFilter ? "selected" : ""}>${escapeHtml(v || "すべてのステータス")}</option>`).join("")}</select>
             <select class="tm-select" data-team-filter="sort">${[["due-asc", "期限順（昇順）"], ["due-desc", "期限順（降順）"], ["priority", "優先度順"]].map(([v, l]) => `<option value="${v}" ${v === teamTaskSort ? "selected" : ""}>${escapeHtml(l)}</option>`).join("")}</select>
@@ -17524,9 +17496,9 @@ function accountsView() {
             <table class="tm-table tm-tasks">
               <thead><tr><th>タスク</th><th>担当者</th><th>関連タブ</th><th>期限</th><th>優先度</th><th>ステータス</th></tr></thead>
               <tbody>
-                ${tasks.slice(0, 5).map((t) => `
+                ${tasks.map((t) => `
                   <tr class="tm-taskrow" data-team-jump="${(teamTabRefs[t.tab] || {}).tab || ""}">
-                    <td class="tm-taskt"><span class="tm-tasktag">${icon((teamTabRefs[t.tab] || {}).icon || "clipboard")}</span>${escapeHtml(t.title)}</td>
+                    <td class="tm-taskt"><span class="tm-tasktag">${icon((teamTabRefs[t.tab] || {}).icon || "clipboard")}</span>${escapeHtml(t.title)} ${teamTaskEditControl(t)}</td>
                     <td>${teamOwnerCell(t.ownerLabel)}</td>
                     <td>${escapeHtml(t.tab)}</td>
                     <td class="tm-due">${teamFmtDate(t.due)}${t.time ? " " + t.time : ""}</td>
@@ -17536,35 +17508,13 @@ function accountsView() {
               </tbody>
             </table>
           </div>
-          <button class="tm-link tm-link--center" data-team-jump="pipeline">すべてのタスクを表示 ${icon("chevron")}</button>
+          ${tasks.length ? "" : `<p class="panel-note">条件に合うタスクはありません。</p>`}
         </div>
 
-        <!-- ⑥ 今週のスケジュール -->
-        <div class="card tm-card">
-          <div class="tm-card-h"><h3><span class="tm-ico">${icon("calendar")}</span>今週のスケジュール <em class="tm-sub">${teamFmtDate(teamDateKey(days[0]))} 〜 ${teamFmtDate(teamDateKey(days[6]))}</em></h3>
-            <div class="tm-toggle"><button class="${teamScheduleMode === "week" ? "active" : ""}" data-team-sched="week">週</button><button class="${teamScheduleMode === "month" ? "active" : ""}" data-team-sched="month">月</button></div>
-          </div>
-          <div class="tm-sched-wrap">
-            <table class="tm-sched">
-              <thead><tr><th></th>${days.map((d) => `<th class="${teamDateKey(d) === teamTodayKey() ? "tm-today" : ""}"><span>${d.getDate()}</span><small>${["日", "月", "火", "水", "木", "金", "土"][d.getDay()]}</small></th>`).join("")}</tr></thead>
-              <tbody>
-                ${schedMembers.map((m) => `
-                  <tr>
-                    <td class="tm-sched-name">${teamAvatar(m)}<span>${escapeHtml(m.name)}</span></td>
-                    ${days.map((d) => {
-                      const key = teamDateKey(d);
-                      const evs = sched.filter((e) => e.date === key && teamResolveMember(e.owner) && teamResolveMember(e.owner).id === m.id);
-                      return `<td class="${key === teamTodayKey() ? "tm-today" : ""}">${evs.slice(0, 2).map((e) => `<span class="tm-ev tm-ev--${e.tone}">${escapeHtml(e.label)}${e.time ? "<b>" + e.time + "</b>" : ""}</span>`).join("")}</td>`;
-                    }).join("")}
-                  </tr>`).join("")}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- ⑦ 生産性サマリー -->
-        <div class="card tm-card">
-          <div class="tm-card-h"><h3><span class="tm-ico">${icon("chart")}</span>生産性サマリー <em class="tm-sub">（今週）</em></h3></div>
+      </div>
+      <details class="card tm-card">
+        <summary>週次レポート・活動ログ</summary>
+        <div class="toolbar-actions"><button class="btn" data-team-export>メンバー一覧を出力</button><button class="btn" data-team-log>アクティビティログ</button></div>
           <table class="tm-prod">
             <thead><tr><th>項目</th><th>実績</th><th>先週比</th></tr></thead>
             <tbody>
@@ -17576,37 +17526,8 @@ function accountsView() {
                 </tr>`).join("")}
             </tbody>
           </table>
-        </div>
-      </div>
-
-      <div class="tm-row tm-row--bot">
-        <!-- ⑧ アラート -->
-        <div class="card tm-card tm-alerts-card">
-          <div class="tm-card-h"><h3><span class="tm-ico">${icon("bell")}</span>アラート</h3></div>
-          <div class="tm-alerts">
-            ${alerts.map((a) => `
-              <div class="tm-alert">
-                <span class="tm-alert-ic tm-kpi-ic--${a.tone}">${icon(a.icon)}</span>
-                <strong>${escapeHtml(a.title)}</strong>
-                <span class="tm-alert-n">${a.value}${escapeHtml(a.unit)}</span>
-                <button class="tm-link" data-team-jump="${(teamTabRefs[a.tab] || {}).tab || ""}">確認する ${icon("chevron")}</button>
-              </div>`).join("")}
-          </div>
-        </div>
-
-        <!-- ⑨ アクション -->
-        <div class="card tm-card tm-actions-card">
-          <div class="tm-card-h"><h3><span class="tm-ico">${icon("spark")}</span>アクション</h3></div>
-          <div class="tm-actions">
-            <button class="tm-actbtn" data-team-add-member>${icon("users")}<span>メンバーを追加</span></button>
-            <button class="tm-actbtn" data-team-add-task>${icon("clipboard")}<span>タスクを作成</span></button>
-            <button class="tm-actbtn" data-team-invite>${icon("send")}<span>招待する</span></button>
-            <button class="tm-actbtn" data-team-perm>${icon("settings")}<span>権限を編集</span></button>
-            <button class="tm-actbtn" data-team-export>${icon("download")}<span>週次レポート出力</span></button>
-            <button class="tm-actbtn" data-team-log>${icon("doc")}<span>アクティビティログ</span></button>
-          </div>
-        </div>
-      </div>
+      </details>
+      <div class="toolbar-actions"><button class="btn" data-team-jump="schedule">カレンダーを見る</button><button class="btn" data-team-jump="attention">要注意を見る</button></div>
 
       <details class="tm-accounts">
         <summary>${icon("settings")}<span>SNSアカウント設定（管理者向け）</span></summary>
@@ -31220,6 +31141,16 @@ function bindEvents() {
   // ===== チーム =====
   document.querySelectorAll("[data-team-jump]").forEach((el) => el.addEventListener("click", (event) => { event.stopPropagation(); teamJump(el.dataset.teamJump); }));
   document.querySelectorAll("[data-team-kpi]").forEach((el) => el.addEventListener("click", () => teamKpiAction(el.dataset.teamKpi)));
+  document.querySelectorAll("[data-team-task-period]").forEach((el) => el.addEventListener("change", () => {
+    collectFormValues();
+    teamTaskPeriod = el.value;
+    render();
+  }));
+  document.querySelectorAll("[data-team-task-save]").forEach((el) => el.addEventListener("click", () => {
+    collectFormValues();
+    persist();
+    render();
+  }));
   document.querySelectorAll("[data-team-add-member]").forEach((el) => el.addEventListener("click", () => teamAddMember()));
   document.querySelectorAll("[data-team-edit-member]").forEach((el) => el.addEventListener("click", () => { collectFormValues(); editingMemberId = el.dataset.teamEditMember; render(); }));
   document.querySelectorAll("[data-team-modal-close]").forEach((el) => el.addEventListener("click", (event) => { if (event.target === el || el.tagName === "BUTTON") teamCloseModal(); }));
@@ -31227,10 +31158,6 @@ function bindEvents() {
   document.querySelectorAll("[data-team-sns-toggle]").forEach((el) => el.addEventListener("click", () => teamToggleSns(el.dataset.teamSnsToggle)));
   document.querySelectorAll("[data-team-campaigns]").forEach((el) => el.addEventListener("change", () => teamSetCampaigns(el.value)));
   document.querySelectorAll("[data-team-member-delete]").forEach((el) => el.addEventListener("click", () => teamDeleteMember()));
-  document.querySelectorAll("[data-team-approve]").forEach((el) => el.addEventListener("click", () => teamApproveNext()));
-  document.querySelectorAll("[data-team-reject]").forEach((el) => el.addEventListener("click", () => teamRejectNext()));
-  document.querySelectorAll("[data-team-approve-one]").forEach((el) => el.addEventListener("click", (event) => { event.stopPropagation(); teamApproveOne(el.dataset.teamApproveOne); }));
-  document.querySelectorAll("[data-team-reject-one]").forEach((el) => el.addEventListener("click", (event) => { event.stopPropagation(); teamRejectOne(el.dataset.teamRejectOne); }));
   document.querySelectorAll("[data-team-user]").forEach((el) => el.addEventListener("change", () => teamSetCurrentUser(el.value)));
   document.querySelectorAll("[data-team-date]").forEach((el) => el.addEventListener("change", () => {
     if (el.dataset.teamDate === "from") teamDateFrom = el.value;
