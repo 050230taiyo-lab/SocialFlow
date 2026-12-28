@@ -14169,6 +14169,7 @@ const pipelineStages = [
 ];
 let currentUser = safeStorage.getItem(currentUserKey) || "";
 let showSyncPanel = false;
+let showWorkspaceTransfer = false;
 const syncConfig = { apiUrl: safeStorage.getItem(syncUrlKey) || "" };
 const syncStatus = { state: "no-config", lastSyncedAt: "", message: "" };
 const syncRevisionKey = "sns-ops-sync-revision";
@@ -16417,6 +16418,27 @@ function syncPanel() {
   `;
 }
 
+function workspaceTransferPanel() {
+  return `
+    <section class="panel pad" aria-labelledby="workspace-transfer-title">
+      <h3 id="workspace-transfer-title">WP-I · 書き出しと読み込み</h3>
+      <p class="panel-note">最新のJSONファイルを次の担当者へ渡してください。受け取った人は、自分のパソコンで読み込んで作業を続けられます。</p>
+      <div class="data-actions-grid">
+        <article class="data-action-card">
+          <strong>書き出し</strong>
+          <p class="panel-note">投稿や実績、ワークスペースの設定を1つのファイルに保存します。</p>
+          <button class="btn primary" data-action="wpi-export">${icon("download")}<span>WP-Iファイルを書き出す</span></button>
+        </article>
+        <article class="data-action-card">
+          <strong>読み込み</strong>
+          <p class="panel-note">受け取ったファイルでこのパソコンのデータを置き換えます。同時に編集した内容は自動で統合されません。</p>
+          <button class="btn" data-action="wpi-import">${icon("upload")}<span>WP-Iファイルを選ぶ</span></button>
+          <input type="file" accept=".json,application/json" hidden id="workspaceImportFile">
+        </article>
+      </div>
+    </section>`;
+}
+
 function dataPanel() {
   return `
     <details class="data-panel">
@@ -16629,11 +16651,13 @@ function render() {
         <div class="actions">
           ${saveBadge()}
           ${syncBadge()}
+          <button class="btn icon-btn" data-action="toggle-wpi" aria-expanded="${showWorkspaceTransfer}">${icon("download")}<span>WP-I</span></button>
           <span class="pill user-pill" data-action="toggle-sync" title="クリックして変更">${escapeHtml(currentUser || "名前未設定")}</span>
           <button class="btn icon-btn" data-action="toggle-sync">${icon("upload")}<span>設定</span></button>
         </div>
       </header>
       ${showSyncPanel ? syncPanel() : ""}
+      ${showWorkspaceTransfer ? workspaceTransferPanel() : ""}
       <div class="workspace-frame">
         <aside class="side-panel">
           <div class="side-brand">
@@ -30638,6 +30662,15 @@ if(analyticsReportBtn) analyticsReportBtn.onclick=()=>{
   }));
   const importFile = document.querySelector("#importFile");
   if (importFile) importFile.addEventListener("change", importJson);
+  document.querySelector("[data-action='toggle-wpi']")?.addEventListener("click", () => {
+    collectFormValues();
+    showWorkspaceTransfer = !showWorkspaceTransfer;
+    render();
+  });
+  document.querySelector("[data-action='wpi-export']")?.addEventListener("click", exportWorkspaceFile);
+  const workspaceImportFile = document.querySelector("#workspaceImportFile");
+  document.querySelector("[data-action='wpi-import']")?.addEventListener("click", () => workspaceImportFile.click());
+  workspaceImportFile?.addEventListener("change", importWorkspaceFile);
 
   document.querySelectorAll("[data-action='toggle-sync']").forEach((button) => {
     button.addEventListener("click", () => {
@@ -31581,6 +31614,62 @@ if(analyticsReportBtn) analyticsReportBtn.onclick=()=>{
     editingChannels = true;
     render();
   }));
+}
+
+function exportWorkspaceFile() {
+  collectFormValues();
+  const exportedAt = new Date().toISOString();
+  const stamp = exportedAt.slice(0, 19).replaceAll(":", "-");
+  downloadBlob(JSON.stringify({ format: "SocialFlow WP-I", version: 1, exportedAt, workspace: state }, null, 2), `SocialFlow-WPI-${stamp}Z.json`);
+  showSaved("WP-Iファイルを書き出しました");
+}
+
+async function importWorkspaceFile(event) {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  if (syncConfig.apiUrl) {
+    alert("ファイルで受け渡す場合は、設定から共有同期を解除してから読み込んでください。");
+    return;
+  }
+  if (storageIsMemoryOnly) {
+    alert("このブラウザではデータを保存できません。ブラウザの保存設定をご確認ください。");
+    return;
+  }
+  let incoming;
+  try {
+    const payload = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
+    const workspace = payload?.workspace;
+    if (payload?.format !== "SocialFlow WP-I" || payload.version !== 1 ||
+        !workspace?.meta || typeof workspace.meta.team !== "string" ||
+        !["posts", "accounts", "metrics"].every(key => Array.isArray(workspace[key]))) {
+      throw new Error("Invalid WP-I file");
+    }
+    incoming = normalizeState(workspace);
+  } catch {
+    alert("このファイルは読み込めません。SocialFlowのWP-Iから書き出したファイルを選んでください。");
+    return;
+  }
+  if (syncConfig.apiUrl || !confirm(`「${incoming.meta.team}」のデータ（投稿 ${incoming.posts.length}件）を読み込みます。このパソコンの現在のデータはバックアップ後に置き換わります。続けますか？`)) return;
+  collectFormValues();
+  const previous = state;
+  try {
+    const raw = JSON.stringify(previous);
+    createLocalBackup(raw, "WP-I読み込み前");
+    const backups = safeParse(safeStorage.getItem(backupStoreKey));
+    if (!Array.isArray(backups) || !backups.some(entry => JSON.stringify(entry.data) === raw)) {
+      alert("バックアップを保存できませんでした。現在のデータを書き出し、ブラウザの保存容量をご確認ください。");
+      return;
+    }
+    state = incoming;
+    if (persist(false) === false) throw new Error("Save failed");
+  } catch {
+    state = previous;
+    alert("読み込んだデータを保存できませんでした。現在のデータを引き続き表示します。");
+    return;
+  }
+  render();
+  showSaved("WP-Iファイルを読み込みました");
 }
 
 function downloadJson() {
