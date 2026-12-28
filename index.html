@@ -18026,6 +18026,35 @@ function strategyView() {
   ];
   return `
     <section class="section ${activeTab === "strategy" ? "active" : ""}" data-section="strategy">
+      <style>
+        #app [data-section="strategy"] .strategy-tiles {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 14px;
+        }
+        #app [data-section="strategy"] .strategy-tile {
+          align-items: flex-start;
+          min-height: 116px;
+          padding: 16px;
+        }
+        #app [data-section="strategy"] .strategy-tile > div { flex: 1; min-width: 0; }
+        #app [data-section="strategy"] .strategy-tile small { font-size: 14px; margin-bottom: 7px; }
+        #app [data-section="strategy"] .strategy-tile strong { font-size: 22px; overflow-wrap: anywhere; }
+        #app [data-section="strategy"] .strategy-tile textarea { width: 100%; font-size: 14px; line-height: 1.55; }
+        #app [data-section="strategy"] .strategy-main-grid { grid-template-columns: minmax(0, 1fr); }
+        #app [data-section="strategy"] .strategy-subtabs { display: flex; flex-wrap: wrap; gap: 6px; }
+        #app [data-section="strategy"] .strategy-subtab { font-size: 14px; }
+        #app [data-section="strategy"] .strategy-tile .strategy-edit-link {
+          display: block; margin-top: 8px; padding: 0; border: 0; background: none;
+          color: #2459d4; font-size: 13px; cursor: pointer;
+        }
+        #app [data-section="strategy"] .strategy-channel-page .channel-table { min-width: 640px; }
+        @media (max-width: 900px) {
+          #app [data-section="strategy"] .strategy-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        @media (max-width: 560px) {
+          #app [data-section="strategy"] .strategy-tiles { grid-template-columns: minmax(0, 1fr); }
+        }
+      </style>
       <div class="toolbar">
         <div><h2>投稿戦略</h2><p class="panel-note">誰に、何を、どのSNSで届けるか。</p></div>
         ${activeStrategyTab === "summary" ? `<button class="btn primary" data-action="add-campaign">施策を追加</button>` : ""}
@@ -18046,6 +18075,11 @@ function strategyChannelSubView() {
   return `<div class="strategy-channel-page">
     <div class="panel pad summary-card">
       <div class="section-head"><div><h3>チャネル設計</h3><p class="panel-note">SNSごとの役割、頻度、主フォーマット、KPI、担当を管理します。</p></div><button class="btn" data-action="toggle-channel-edit">${editingChannels ? "編集を完了" : "チャネルを編集"}</button></div>
+      <button class="btn" data-action="add-strategy-channel">チャネルを追加</button>
+      ${!state.channels.length ? `<p class="panel-note">チャネルがまだありません。</p>` : ""}
+      ${editingChannels && state.channels.length ? `<div class="fields two">
+        ${state.channels.map((channel, index) => `<label>チャネル名 ${input(`channels.${index}.name`, channel.name)}</label>`).join("")}
+      </div>` : ""}
       <div class="table-wrap channel-design-table"><table class="channel-table"><thead><tr><th>チャネル</th><th>頻度</th><th>役割</th><th>主フォーマット</th><th>KPI</th><th>担当</th></tr></thead><tbody>
         ${state.channels.map((channel, index) => `<tr data-channel-edit="${index}" title="クリックして詳細・編集"><td class="channel-name-cell"><span class="channel-name-inner"><span class="platform-avatar ${socialIcon(channel.name) ? "has-icon" : ""}">${socialIcon(channel.name) ? `<img src="${socialIcon(channel.name)}" alt="${escapeHtml(channel.name)}">` : escapeHtml((channel.name || "?").slice(0, 1))}</span><strong>${escapeHtml(channel.name)}</strong></span></td>${editingChannels ? `<td>${input(`channels.${index}.cadence`, channel.cadence)}</td><td>${input(`channels.${index}.role`, channel.role)}</td><td>${input(`channels.${index}.format`, channel.format)}</td><td>${input(`channels.${index}.kpi`, channel.kpi)}</td><td>${input(`channels.${index}.owner`, channel.owner)}</td>` : `<td>${escapeHtml(channel.cadence || "-")}</td><td class="channel-text-cell">${escapeHtml(channel.role || "-")}</td><td class="channel-text-cell">${escapeHtml(channel.format || "-")}</td><td class="channel-text-cell">${escapeHtml(channel.kpi || "-")}</td><td>${escapeHtml(channel.owner || "-")}</td>`}</tr>`).join("")}
       </tbody></table></div>
@@ -18124,15 +18158,11 @@ function strategySummarySubView() {
       </article>
       <article class="strategy-tile">
         <span class="strategy-tile-icon blue">${icon("calendar")}</span>
-        <div><small>今月のテーマ</small><strong>${escapeHtml((breakdown[0] || {}).theme || "未設定")}</strong></div>
+        <div><small>今月よく使うテーマ</small><strong>${escapeHtml((breakdown[0] || {}).theme || "未設定")}</strong><button class="strategy-edit-link" data-strategy-tab="theme">テーマを管理</button></div>
       </article>
       <article class="strategy-tile">
         <span class="strategy-tile-icon green">${icon("chart")}</span>
-        <div><small>今月のCV（無料相談）</small><strong>${totalConversions}<em>件</em></strong></div>
-      </article>
-      <article class="strategy-tile">
-        <span class="strategy-tile-icon slate">${icon("dashboard")}</span>
-        <div><small>施策</small><strong>${state.campaigns.length}<em>件</em></strong></div>
+        <div><small>今月のCV（無料相談）</small><strong>${totalConversions}<em>件</em></strong><button class="strategy-edit-link" data-jump="analytics">実績を確認・編集</button></div>
       </article>
     </div>
 
@@ -18140,7 +18170,7 @@ function strategySummarySubView() {
       <div class="panel pad summary-card">
         <div class="section-head"><h3>施策</h3><span class="pill">${state.campaigns.length}件</span></div>
         <div class="list-stack">
-          ${state.campaigns.map((campaign, index) => campaignCard(campaign, index)).join("")}
+          ${state.campaigns.map((campaign, index) => campaignCard(campaign, index)).join("") || `<p class="panel-note">施策がまだありません。「施策を追加」から始められます。</p>`}
         </div>
       </div>
       <div class="panel pad summary-card wide-card strategy-channel-panel">
@@ -18308,6 +18338,17 @@ function strategyThemeSubView() {
   const themeRanking = [...themeRows].sort((a, b) => performanceMetricValue(b, themePerformanceMetric) - performanceMetricValue(a, themePerformanceMetric)).slice(0, 5);
   const formatRanking = [...formatRows].sort((a, b) => performanceMetricValue(b, formatPerformanceMetric) - performanceMetricValue(a, formatPerformanceMetric)).slice(0, 5);
   return `
+    <div class="substab-head">
+      <div><h3>テーマと投稿形式</h3><p class="panel-note">投稿を作成するときの選択肢を管理します。</p></div>
+      <div class="toolbar-actions">
+        <button class="btn primary" data-action="toggle-theme-editor">テーマを編集</button>
+        <button class="btn" data-action="toggle-format-editor">投稿形式を編集</button>
+      </div>
+    </div>
+    ${showThemeEditor ? themeEditorPanel() : ""}
+    ${showFormatEditor ? formatEditorPanel() : ""}
+    <details class="panel pad">
+      <summary>テーマ・投稿形式の実績を見る</summary>
     <div class="perf-board">
       <section class="perf-card perf-card-wide">
         <h3>テーマ別パフォーマンス</h3>
@@ -18329,7 +18370,6 @@ function strategyThemeSubView() {
         </div>
       </section>
 
-      ${showThemeEditor ? themeEditorPanel() : ""}
 
       <section class="perf-card perf-card-wide">
         <h3>形式別パフォーマンス</h3>
@@ -18351,8 +18391,8 @@ function strategyThemeSubView() {
         </div>
       </section>
 
-      ${showFormatEditor ? formatEditorPanel() : ""}
     </div>
+    </details>
   `;
 }
 
@@ -20114,6 +20154,9 @@ function campaignCard(campaign, index) {
           <label>状態 ${select(`campaigns.${index}.status`, campaign.status, ["企画中", "進行中", "停止", "完了"])}</label>
           <label>ゴール ${textarea(`campaigns.${index}.goal`, campaign.goal, 2)}</label>
           <label>対象 ${textarea(`campaigns.${index}.audience`, campaign.audience, 2)}</label>
+          <label>開始日 ${input(`campaigns.${index}.startDate`, campaign.startDate, "date")}</label>
+          <label>終了日 ${input(`campaigns.${index}.endDate`, campaign.endDate, "date")}</label>
+          <label>担当者 ${input(`campaigns.${index}.owner`, campaign.owner)}</label>
           <label>メッセージ ${textarea(`campaigns.${index}.coreMessage`, campaign.coreMessage, 2)}</label>
           <label>オファー ${textarea(`campaigns.${index}.offer`, campaign.offer, 2)}</label>
         </div>
@@ -29346,6 +29389,14 @@ function bindEvents() {
       persist(false);
       render();
     });
+  });
+  const addStrategyChannel = document.querySelector("[data-action='add-strategy-channel']");
+  if (addStrategyChannel) addStrategyChannel.addEventListener("click", () => {
+    collectFormValues();
+    state.channels.push({ name: "新規チャネル", cadence: "", role: "", audience: "", format: "", kpi: "", owner: "" });
+    editingChannels = true;
+    persist(false);
+    render();
   });
   const toggleChannelEdit = document.querySelector("[data-action='toggle-channel-edit']");
   if (toggleChannelEdit) toggleChannelEdit.addEventListener("click", () => {
