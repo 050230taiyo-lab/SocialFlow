@@ -15841,7 +15841,8 @@ function generateId(prefix) {
 }
 
 function input(path, value, type = "text") {
-  return `<input type="${type}" value="${escapeHtml(value)}" data-path="${path}">`;
+  const step = type === "number" && path === "analyticsTargets.saveRate" ? ' step="any"' : "";
+  return `<input type="${type}"${step} value="${escapeHtml(value)}" data-path="${path}">`;
 }
 
 function checkbox(path, checked, label) {
@@ -18683,7 +18684,8 @@ function strategyKpiSubView() {
   const cards = [
     { category: "認知", key: "reach", label: "表示・リーチ", actual: sum("reach"), icon: "eye", tone: "blue" },
     { category: "反応", key: "engagementActions", label: "反応", actual: totalEngagement, icon: "message", tone: "orange" },
-    { category: "反応", key: "saves", label: "保存", actual: sum("saves"), icon: "bookmark", tone: "green" },
+    { category: "反応", key: "saves", label: "保存数", actual: sum("saves"), icon: "bookmark", tone: "green" },
+    { category: "反応", key: "saveRate", label: "保存率（%）", actual: sum("reach") ? Math.round(sum("saves") / sum("reach") * 1000) / 10 : 0, icon: "bookmark", tone: "green" },
     { category: "流入", key: "profileAccess", label: "プロフィール遷移", actual: sum("profileAccess"), icon: "users", tone: "purple" },
     { category: "流入", key: "clicks", label: "クリック", actual: sum("clicks"), icon: "cursor", tone: "blue" },
     { category: "成果", key: "conversions", label: "無料相談", actual: sum("conversions"), icon: "phone", tone: "orange" },
@@ -27288,6 +27290,8 @@ function analyticsInputSubView() {
       <div class="di-goal-grid">
         <label>クリック目標 ${input("analyticsTargets.clicks", numberValue(t.clicks), "number")}</label>
         <label>保存率目標<em class="di-suffix">%</em> ${input("analyticsTargets.saveRate", numberValue(t.saveRate), "number")}</label>
+        <label>保存数目標 ${input("analyticsTargets.saves", numberValue(t.saves), "number")}</label>
+        <label>反応目標 ${input("analyticsTargets.engagementActions", numberValue(t.engagementActions), "number")}</label>
         <label>プロフィール遷移目標 ${input("analyticsTargets.profileAccess", numberValue(t.profileAccess), "number")}</label>
         <label>無料相談 目標<em class="di-suffix">CV1</em> ${input("analyticsTargets.conversions", numberValue(t.conversions), "number")}</label>
         <label>契約 目標<em class="di-suffix">CV2</em> ${input("analyticsTargets.contracts", numberValue(t.contracts), "number")}</label>
@@ -28326,6 +28330,8 @@ function glGoalCards() {
   const defs = [
     { key: "clicks", label: "クリック", icon: "cursor", color: "#f0883e", target: numberValue(t.clicks), now: sum("clicks"), unit: "" },
     { key: "saveRate", label: "保存率", icon: "bookmark", color: "#12a97a", target: numberValue(t.saveRate), now: saveRateNow, unit: "%" },
+    { key: "saves", label: "保存数", icon: "bookmark", color: "#12a97a", target: numberValue(t.saves), now: sum("saves"), unit: "" },
+    { key: "engagementActions", label: "反応", icon: "message", color: "#f0883e", target: numberValue(t.engagementActions), now: sum("likes") + sum("saves") + sum("commentsCount") + sum("clicks"), unit: "" },
     { key: "profileAccess", label: "プロフィール遷移", icon: "users", color: "#7c5cff", target: numberValue(t.profileAccess), now: sum("profileAccess"), unit: "" },
     { key: "conversions", label: "無料相談（CV1）", icon: "message", color: "#2563eb", target: numberValue(t.conversions), now: sum("conversions"), unit: "" },
     { key: "contracts", label: "契約（CV2）", icon: "doc", color: "#e11d48", target: numberValue(t.contracts), now: sum("contracts"), unit: "" },
@@ -28450,14 +28456,14 @@ function analyticsGoalsSubView() {
         <!-- ① 今月目標 -->
         <section class="gl-card">
           <div class="gl-sec-head">
-            <h3><span class="gl-num">①</span> 今月目標 <span class="gl-sec-note">（編集はデータ入力で行います）</span> ${icon("info")}</h3>
+            <h3><span class="gl-num">①</span> ${escapeHtml(state.analyticsTargets?.period || "今月")}の目標</h3>
             <button class="gl-head-link" data-gl-jump="input">${icon("pencil")}<span>データ入力へ</span>${icon("chevron")}</button>
           </div>
           <div class="gl-goals">
             ${goals.map((g) => `
               <div class="gl-goal">
                 <div class="gl-goal-head"><span class="gl-goal-ico" style="color:${g.color};background:${g.color}1a">${icon(g.icon)}</span><span class="gl-goal-label">${escapeHtml(g.label)}</span></div>
-                <div class="gl-goal-target"><small>目標</small><strong style="color:${g.color}">${g.target.toLocaleString()}${g.unit}</strong></div>
+                <div class="gl-goal-target"><label>目標${g.unit ? "（%）" : ""} ${input(`analyticsTargets.${g.key}`, g.target, "number")}</label></div>
                 <div class="gl-goal-nums">
                   <span><small>現在</small><b>${g.now.toLocaleString()}${g.unit}</b></span>
                   <span><small>残り</small><b class="gl-goal-remain">${g.remain.toLocaleString()}${g.unit}</b></span>
@@ -30669,7 +30675,15 @@ function bindEvents() {
   });
 
   document.querySelectorAll("[data-path]").forEach((field) => {
-    field.addEventListener("input", () => setValue(field.dataset.path, fieldValue(field)));
+    field.addEventListener("input", () => {
+      const path = field.dataset.path;
+      setValue(path, fieldValue(field));
+      if (path.startsWith("analyticsTargets.")) {
+        document.querySelectorAll(`[data-path="${path}"]`).forEach((peer) => {
+          if (peer !== field) peer.value = field.value;
+        });
+      }
+    });
     field.addEventListener("change", () => {
       // 投稿のキャンペーン欄で「＋ 新しいキャンペーンを作成…」を選んだら、その場で新規作成して紐付ける
       if (/^posts\.\d+\.campaignId$/.test(field.dataset.path) && field.value === CAMPAIGN_NEW_VALUE) {
